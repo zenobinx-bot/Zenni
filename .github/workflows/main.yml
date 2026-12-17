@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unzip Zenni
-       run: unzip -o "$(ls ZenniV*.zip | sort -V | tail -1)"
+        run: unzip -o ZenniV4.zip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
