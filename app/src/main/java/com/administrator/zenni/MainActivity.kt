@@ -1,4 +1,4 @@
-package com.administrator.【entity-zenni¦canonical_name=Zenni】
+package com.administrator.zenni
 
 import android.app.Activity
 import android.graphics.Color
