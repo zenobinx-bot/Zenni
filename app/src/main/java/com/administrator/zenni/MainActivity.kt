@@ -62,7 +62,7 @@ class Chat(val id:Int,title0:String){
 val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
 val Bg=Color(0xFF24124A); val Panel=Color(0xFF422A7D); val Panel2=Color(0xFF4A2E8C)
 val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
-val LightBg=Color(0xFFE6DCF5); val LightPanel=Color(0xFFD5C6F0)
+val LightBg=Color(0xFFB3A1D6); val LightPanel=Color(0xFFC2B2E0)
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
@@ -71,6 +71,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  return when{
   m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
   m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
+  m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
   m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
   m=="end" -> "Ended. I remember that one, it was just now. Want a different angle on it?"
   pastedWords>0 -> "Got your pasted text ($pastedWords words) \u2014 I've kept it separate from the chat so it doesn't swamp the conversation. What do you want me to do with it: summarize it, explain it, or pull out the key points?"
@@ -82,7 +83,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
 @Composable fun Orb(size:Dp){
  Box(Modifier.size(size).clip(CircleShape).background(Color.Black),contentAlignment=Alignment.Center){
   Image(painterResource(R.drawable.zenni_cat),contentDescription="Zenni",
-   modifier=Modifier.fillMaxSize().clip(CircleShape),contentScale=ContentScale.Crop)}
+   modifier=Modifier.fillMaxSize(.96f).clip(CircleShape),contentScale=ContentScale.Fit)}
 }
 @Composable fun LoadingCat(size:Dp){
  val t=rememberInfiniteTransition(label="load")
@@ -124,7 +125,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
-   "edit"->{line(.14f,.34f,.14f,.86f);line(.14f,.86f,.66f,.86f);line(.66f,.86f,.66f,.52f);line(.52f,.14f,.86f,.48f);line(.86f,.48f,.40f,.94f);line(.24f,.98f,.40f,.94f);line(.52f,.14f,.24f,.66f)}
+   "edit"->{line(.16f,.30f,.16f,.84f);line(.16f,.84f,.70f,.84f);line(.70f,.84f,.70f,.46f);line(.16f,.30f,.46f,.30f);line(.58f,.12f,.88f,.42f);line(.88f,.42f,.44f,.86f);line(.30f,.92f,.44f,.86f);line(.58f,.12f,.30f,.66f);line(.30f,.66f,.30f,.92f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
    "gear"->{circ(.5f,.5f,.16f);circ(.5f,.5f,.30f);for(a in 0..7){val r=a*PI/4+PI/8;drawLine(color,Offset(w*(.5f+.30f*cos(r).toFloat()),h*(.5f+.30f*sin(r).toFloat())),Offset(w*(.5f+.46f*cos(r).toFloat()),h*(.5f+.46f*sin(r).toFloat())),sw*1.7f,StrokeCap.Round)}}
    "search"->{circ(.42f,.42f,.27f);line(.62f,.62f,.86f,.86f)}
@@ -144,8 +145,8 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   }
  }
 }
-@Composable fun CircleIcon(kind:String,color:Color,onClick:()->Unit){
- Box(Modifier.size(44.dp).clip(CircleShape).background(Color(0xFF241447)).border(1.dp,Color(0xFF4C3480),CircleShape).clickable{onClick()},contentAlignment=Alignment.Center){
+@Composable fun CircleIcon(kind:String,color:Color,dark:Boolean=true,onClick:()->Unit){
+ Box(Modifier.size(44.dp).clip(CircleShape).background(if(dark)Color(0xFF241447) else Color(0xFF9D87C8)).border(1.dp,Color(0xFF4C3480),CircleShape).clickable{onClick()},contentAlignment=Alignment.Center){
   LineIcon(kind,color,Modifier.size(22.dp))}
 }
 
@@ -196,7 +197,9 @@ class MainActivity:ComponentActivity(){
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
   if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
-  val remAt=Regex("remind me(?: to)? (.+?) at (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
+  val remAt=Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (your reminder) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to your reminder at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
   val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)
   var confirm:String?=null
   if(remAt!=null){var hh=remAt.groupValues[2].toInt();val mm=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
@@ -261,11 +264,11 @@ class MainActivity:ComponentActivity(){
  }){
   Column(Modifier.fillMaxSize().background(bg).imePadding()){
    Row(Modifier.fillMaxWidth().background(if(dark)Color(0xFF2A1850) else LightPanel).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-    CircleIcon("menu",GoldLight){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
+    CircleIcon("menu",if(dark)GoldLight else Color(0xFF2A1850),dark){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
     Orb(48.dp)
     Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=10.sp)
     Spacer(Modifier.weight(1f))
-    CircleIcon("edit",GoldLight){newChat()}
+    CircleIcon("edit",if(dark)GoldLight else Color(0xFF2A1850),dark){newChat()}
    }
    HorizontalDivider(color=Color(0xFF32205C))
    Box(Modifier.weight(1f).fillMaxWidth()){
@@ -281,13 +284,13 @@ class MainActivity:ComponentActivity(){
        if(m.user){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.pastedWords>0)Arrangement.Start else Arrangement.End){
          Box{
-          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFF5B3FA8) else LightPanel).border(1.dp,Color(0xFF7C5CD6),RoundedCornerShape(24.dp))
+          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFF5B3FA8) else Color(0xFF6D4FC2)).border(1.dp,Color(0xFF7C5CD6),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
            .padding(horizontal=16.dp,vertical=12.dp)){
            if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
              LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
              Text("Pasted text",color=fg,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=muted,fontSize=12.sp)}
-            else Text(m.text,color=fg,fontSize=textSize.sp)}
+            else Text(m.text,color=if(dark)fg else Color.White,fontSize=textSize.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -305,10 +308,12 @@ class MainActivity:ComponentActivity(){
            Row(Modifier.clickable{open=!open},verticalAlignment=Alignment.CenterVertically){
             Orb(30.dp);Spacer(Modifier.width(8.dp));Text("P R O C E S S",color=accent,fontSize=13.sp,fontWeight=FontWeight.Bold)
             Spacer(Modifier.width(8.dp));LineIcon(if(open)"chevU" else "chevD",accent,Modifier.size(18.dp))}
-           if(open){Spacer(Modifier.height(12.dp));Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp)}
+           if(open){Spacer(Modifier.height(8.dp))
+            Text(if(m.deep)"Read it  \u00b7  Checked local  \u00b7  Needs Deep brain" else "Read it  \u00b7  Understood it  \u00b7  Answered locally",color=muted,fontSize=12.sp)}
+           Spacer(Modifier.height(12.dp));Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp)
           }
           Spacer(Modifier.height(6.dp))
-          Row(verticalAlignment=Alignment.CenterVertically){
+          Row(Modifier.padding(start=6.dp),verticalAlignment=Alignment.CenterVertically){
            LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
            Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -327,7 +332,7 @@ class MainActivity:ComponentActivity(){
      }
     }
    }
-   Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(if(dark)Color(0xFF3A2270) else LightPanel).border(1.dp,Color(0xFF54388F),RoundedCornerShape(32.dp)).padding(14.dp)){
+   Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(if(dark)Color(0xFF3A2270) else Color(0xFFC9BBE6)).border(1.dp,Color(0xFF54388F),RoundedCornerShape(32.dp)).padding(14.dp)){
     if(editingIndex!=null){
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
       LineIcon("edit",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
@@ -353,12 +358,12 @@ class MainActivity:ComponentActivity(){
       decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
      Spacer(Modifier.width(10.dp))
      Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Color(0xFF4A2E8C) else Gold).clickable{send()},contentAlignment=Alignment.Center){
-      ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())muted else Color(0xFF1B0F33))}}
+      ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())(if(dark)muted else Color(0xFF8B76BE)) else Color(0xFF1B0F33))}}
    }
   }
  }
  if(showSettings){
-  ModalBottomSheet(onDismissRequest={showSettings=false},containerColor=if(dark)Color(0xFF2B1C4E) else LightBg){
+  ModalBottomSheet(onDismissRequest={showSettings=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
    Column(Modifier.fillMaxWidth().padding(24.dp)){
     Row{Text("Settings",color=accent,fontSize=28.sp,fontFamily=FontFamily.Serif);Spacer(Modifier.weight(1f))
      LineIcon("x",fg,Modifier.size(22.dp).clickable{showSettings=false})}
