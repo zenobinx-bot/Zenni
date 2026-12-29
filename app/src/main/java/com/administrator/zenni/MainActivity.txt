@@ -1,0 +1,535 @@
+package com.administrator.zenni
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.BroadcastReceiver
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.compose.ui.window.Dialog
+import java.util.Calendar
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.*
+
+data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
+data class Reminder(val text:String,val at:Long)
+object ZenniState{var foreground=false}
+fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
+ if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
+ val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+ if(Build.VERSION.SDK_INT>=26){val ch=NotificationChannel("zenni_v3","Zenni",NotificationManager.IMPORTANCE_HIGH)
+  ch.setSound(android.net.Uri.parse("android.resource://"+ctx.packageName+"/raw/zenni_chime"),android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+  nm.createNotificationChannel(ch)}
+ @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v3") else android.app.Notification.Builder(ctx)
+ val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
+  .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
+  .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
+ try{nm.notify(id,n)}catch(e:Exception){}
+}
+class ZenniAlarmReceiver:BroadcastReceiver(){
+ override fun onReceive(ctx:Context,intent:Intent){
+  val title=intent.getStringExtra("title")?:"Zenni";val text=intent.getStringExtra("text")?:""
+  val id=intent.getIntExtra("id",999)
+  ZenniState.foreground=false
+  notifyZenni(ctx,title,text,id)
+  if(id in 100..123)scheduleGreetings(ctx)
+ }
+}
+fun scheduleZenniAlarm(ctx:Context,at:Long,title:String,text:String,id:Int){
+ val am=ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+ val pi=PendingIntent.getBroadcast(ctx,id,Intent(ctx,ZenniAlarmReceiver::class.java).putExtra("title",title).putExtra("text",text).putExtra("id",id),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+ try{
+  if(Build.VERSION.SDK_INT>=31&&am.canScheduleExactAlarms())am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+  else if(Build.VERSION.SDK_INT>=23)am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+  else am.set(AlarmManager.RTC_WAKEUP,at,pi)
+ }catch(e:Exception){try{am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)}catch(e2:Exception){}}
+}
+fun scheduleGreetings(ctx:Context){
+ val greetings=listOf(7 to "Good morning",12 to "Good afternoon",18 to "Good evening")
+ for((hr,g) in greetings){
+  val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hr);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
+  if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
+  scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni","$g, Administrator. I am here when you need me.",100+hr)
+ }
+}
+fun clockLabel(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
+ var h=c.get(Calendar.HOUR); if(h==0)h=12
+ return "%d:%02d %s".format(h,c.get(Calendar.MINUTE),if(c.get(Calendar.AM_PM)==0)"AM" else "PM")}
+val Lines=listOf(
+ "Tomorrow is already whispering.",
+ "Every shadow knows where the light has been.",
+ "The stars never explain themselves.",
+ "Wonder is a door left slightly open.",
+ "Somewhere, a question is learning to fly.",
+ "The night keeps what the day overlooks.",
+ "Small sparks have large imaginations.",
+ "Not all journeys need a road.",
+ "Time hides letters in ordinary moments.",
+ "The horizon is only a polite suggestion.",
+ "Every silence is halfway through a story.",
+ "A dream is a map drawn in pencil.",
+ "The unknown is patient with the brave.",
+ "Even dust remembers being part of a star.",
+ "Some beginnings arrive disguised as endings.",
+ "The sky has never finished a sentence.",
+ "Curiosity is a lantern that feeds on darkness.",
+ "Perhaps the answer is still on its way.",
+ "A single question can rearrange a world.",
+ "The quietest seeds hold the loudest forests.",
+ "The universe rarely runs out of surprises.",
+ "Somewhere, an interesting thought is waiting.",
+ "Even the stars have unfinished stories.",
+ "A strange little thought crossed the horizon.",
+ "The world is bigger than its explanations.",
+ "Every mystery begins somewhere.",
+ "Perhaps the impossible is simply unexplored.",
+ "The curious never really arrive at the end.",
+ "A thousand thoughts, one beginning.",
+ "The moon keeps secrets from the daylight.",
+ "Some answers are hiding inside better questions.",
+ "There is poetry in the unexplained.",
+ "A quiet moment before the unknown.",
+ "The ordinary has extraordinary secrets.",
+ "Not every door needs a key.",
+ "Even silence has a language.",
+ "Somewhere beyond certainty lies possibility.",
+ "The universe is an unfinished conversation.",
+ "A new thought is a new territory.",
+ "Perhaps today has a hidden chapter.")
+class Chat(val id:Int,title0:String,val line:Int=0){
+ val createdAt=System.currentTimeMillis()
+ var title by mutableStateOf(title0)
+ val msgs:MutableList<Msg> = mutableStateListOf()
+ var pinned by mutableStateOf(false)
+ var archived by mutableStateOf(false)
+}
+
+val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
+val Bg=Color(0xFF24124A); val Panel=Color(0xFF422A7D); val Panel2=Color(0xFF4A2E8C)
+val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
+val LightBg=Color(0xFFB3A1D6); val LightPanel=Color(0xFFC2B2E0)
+
+fun reply(msg:String,count:Int,pastedWords:Int=0):String{
+ val m=msg.lowercase().trim().trim('.','!','?')
+ val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
+ val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
+ return when{
+  m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
+  m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
+  m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
+  m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
+  m=="end" -> "Ended. I remember that one, it was just now. Want a different angle on it?"
+  pastedWords>0 -> "Got your pasted text ($pastedWords words) \u2014 I've kept it separate from the chat so it doesn't swamp the conversation. What do you want me to do with it: summarize it, explain it, or pull out the key points?"
+  !m.contains(" ") -> "$msg\n\nDictionary brain connects in the next layer. I will not fake a meaning before it is loaded."
+  else -> "That needs my Deep brain. In the real app I'd use the API for this, then save the answer to answer locally next time."
+ }
+}
+
+@Composable fun Orb(size:Dp){
+ Box(Modifier.size(size).clip(CircleShape).background(Color.Black),contentAlignment=Alignment.Center){
+  Image(painterResource(R.drawable.zenni_cat),contentDescription="Zenni",
+   modifier=Modifier.fillMaxSize(.96f).clip(CircleShape),contentScale=ContentScale.Fit)}
+}
+@Composable fun LoadingCat(size:Dp,spinning:Boolean=true){
+ val t=rememberInfiniteTransition(label="load")
+ val spin by t.animateFloat(0f,360f,infiniteRepeatable(tween(1400,easing=LinearEasing)),label="spin")
+ val angle=if(spinning)spin else 0f
+ Box(Modifier.size(size),contentAlignment=Alignment.Center){
+  Canvas(Modifier.fillMaxSize().rotate(angle)){
+   val c=center; val r=this.size.minDimension/2
+   val arcs=listOf(Triple(-80f,95f,Color(0xFFC4B5FD)),Triple(35f,55f,Color(0xFF7C3AED)),
+    Triple(115f,80f,Color(0xFFE9E2FF)),Triple(220f,45f,Color(0xFF8B5CF6)))
+   for((start,sweep,col) in arcs){
+    drawArc(col,start,sweep,false,Offset(c.x-r*.88f,c.y-r*.88f),
+     androidx.compose.ui.geometry.Size(r*1.76f,r*1.76f),
+     style=androidx.compose.ui.graphics.drawscope.Stroke(r*.16f,cap=StrokeCap.Round))
+   }
+  }
+  Orb(size*.55f)
+ }
+}
+@Composable fun ArrowIcon(up:Boolean,color:Color,modifier:Modifier=Modifier){
+ Canvas(modifier.size(24.dp)){
+  val w=size.width; val h=size.height; val sw=w*.13f
+  if(up){
+   drawLine(color,Offset(w/2,h*.88f),Offset(w/2,h*.18f),sw,StrokeCap.Round)
+   drawLine(color,Offset(w/2,h*.12f),Offset(w*.18f,h*.44f),sw,StrokeCap.Round)
+   drawLine(color,Offset(w/2,h*.12f),Offset(w*.82f,h*.44f),sw,StrokeCap.Round)
+  } else {
+   drawLine(color,Offset(w/2,h*.12f),Offset(w/2,h*.82f),sw,StrokeCap.Round)
+   drawLine(color,Offset(w/2,h*.88f),Offset(w*.18f,h*.56f),sw,StrokeCap.Round)
+   drawLine(color,Offset(w/2,h*.88f),Offset(w*.82f,h*.56f),sw,StrokeCap.Round)
+  }
+ }
+}
+@Composable fun LineIcon(kind:String,color:Color,modifier:Modifier=Modifier){
+ Canvas(modifier.size(24.dp)){
+  val w=size.width; val h=size.height; val sw=w*.09f
+  fun line(x1:Float,y1:Float,x2:Float,y2:Float)=drawLine(color,Offset(w*x1,h*y1),Offset(w*x2,h*y2),sw,StrokeCap.Round)
+  fun circ(cx:Float,cy:Float,r:Float,fill:Boolean=false){
+   if(fill)drawCircle(color,w*r,Offset(w*cx,h*cy))
+   else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
+  when(kind){
+   "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
+   "edit"->{line(.14f,.36f,.14f,.86f);line(.14f,.86f,.64f,.86f);line(.64f,.86f,.64f,.52f);line(.14f,.36f,.40f,.36f);line(.58f,.10f,.90f,.42f);line(.90f,.42f,.50f,.82f);line(.50f,.82f,.34f,.86f);line(.34f,.86f,.38f,.70f);line(.38f,.70f,.58f,.10f);line(.38f,.70f,.50f,.82f)}
+   "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
+   "gear"->{circ(.5f,.5f,.16f);circ(.5f,.5f,.30f);for(a in 0..7){val r=a*PI/4+PI/8;drawLine(color,Offset(w*(.5f+.30f*cos(r).toFloat()),h*(.5f+.30f*sin(r).toFloat())),Offset(w*(.5f+.46f*cos(r).toFloat()),h*(.5f+.46f*sin(r).toFloat())),sw*1.7f,StrokeCap.Round)}}
+   "search"->{circ(.42f,.42f,.27f);line(.62f,.62f,.86f,.86f)}
+   "pin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f)}
+   "archive"->{line(.16f,.24f,.84f,.24f);line(.22f,.24f,.22f,.84f);line(.78f,.24f,.78f,.84f);line(.22f,.84f,.78f,.84f);line(.40f,.50f,.60f,.50f)}
+   "trash"->{line(.18f,.26f,.82f,.26f);line(.38f,.26f,.38f,.16f);line(.62f,.26f,.62f,.16f);line(.38f,.16f,.62f,.16f);line(.26f,.26f,.32f,.88f);line(.74f,.26f,.68f,.88f);line(.32f,.88f,.68f,.88f);line(.44f,.42f,.44f,.72f);line(.56f,.42f,.56f,.72f)}
+   "copy"->{line(.34f,.30f,.84f,.30f);line(.84f,.30f,.84f,.88f);line(.84f,.88f,.34f,.88f);line(.34f,.88f,.34f,.30f);line(.16f,.70f,.16f,.14f);line(.16f,.14f,.66f,.14f)}
+   "chevD"->{line(.24f,.36f,.5f,.66f);line(.5f,.66f,.76f,.36f)}
+   "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
+   "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
+   "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
+   "newchat"->{drawArc(color,-35f,290f,false,Offset(w*.10f,h*.10f),androidx.compose.ui.geometry.Size(w*.80f,h*.80f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw*1.5f,cap=StrokeCap.Round));drawLine(color,Offset(w*.5f,h*.32f),Offset(w*.5f,h*.68f),sw*1.5f,StrokeCap.Round);drawLine(color,Offset(w*.32f,h*.5f),Offset(w*.68f,h*.5f),sw*1.5f,StrokeCap.Round)}
+   "paw"->{drawOval(color,Offset(w*.05f,h*.34f),androidx.compose.ui.geometry.Size(w*.22f,h*.28f));drawOval(color,Offset(w*.26f,h*.13f),androidx.compose.ui.geometry.Size(w*.24f,h*.30f));drawOval(color,Offset(w*.51f,h*.13f),androidx.compose.ui.geometry.Size(w*.24f,h*.30f));drawOval(color,Offset(w*.74f,h*.34f),androidx.compose.ui.geometry.Size(w*.22f,h*.28f));drawOval(color,Offset(w*.24f,h*.52f),androidx.compose.ui.geometry.Size(w*.52f,h*.40f))}
+   "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
+   "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
+   "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
+   "doc"->{line(.28f,.12f,.62f,.12f);line(.62f,.12f,.76f,.28f);line(.76f,.28f,.76f,.88f);line(.76f,.88f,.28f,.88f);line(.28f,.88f,.28f,.12f);line(.38f,.42f,.66f,.42f);line(.38f,.58f,.66f,.58f);line(.38f,.72f,.56f,.72f)}
+  }
+ }
+}
+@Composable fun CircleIcon(kind:String,color:Color,dark:Boolean=true,onClick:()->Unit){
+ Box(Modifier.size(44.dp).clip(CircleShape).background(if(dark)Color(0xFF241447) else Color(0xFF9D87C8)).border(1.dp,Color(0xFF4C3480),CircleShape).clickable{onClick()},contentAlignment=Alignment.Center){
+  LineIcon(kind,color,Modifier.size(22.dp))}
+}
+
+class MainActivity:ComponentActivity(){
+ override fun onResume(){super.onResume();ZenniState.foreground=true;(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancelAll()}
+ override fun onPause(){ZenniState.foreground=false;super.onPause()}
+ override fun onCreate(b:Bundle?){super.onCreate(b)
+  if(Build.VERSION.SDK_INT>=33)try{requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),7)}catch(e:Exception){}
+  scheduleGreetings(this)
+  setContent{App()}}
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun App(){
+ var dark by remember{mutableStateOf(true)}
+ val bg=if(dark)Bg else LightBg; val panel=if(dark)Panel else LightPanel
+ val fg=if(dark)Cream else Color(0xFF221243)
+ val muted=if(dark)Muted else Color(0xFF5B4A8A)
+ val accent=if(dark)Gold else Color(0xFF6D28D9)
+ var lineSeed by remember{mutableStateOf((System.currentTimeMillis()%Lines.size).toInt())}
+ val chats=remember{mutableStateListOf(Chat(1,"New chat",lineSeed))}
+ var currentId by remember{mutableStateOf(1)}; var nextId by remember{mutableStateOf(2)}
+ var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
+ var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
+ var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
+ var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var apiKey by remember{mutableStateOf("")}
+ var textSize by remember{mutableStateOf(16f)}
+ val reminders=remember{mutableStateListOf<Reminder>()}
+ var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
+ var greetedHour by remember{mutableStateOf(-1)}
+ val counts=remember{mutableStateMapOf<String,Int>()}
+ val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
+ val listState=rememberLazyListState(); val ctx=LocalContext.current
+ val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
+ LaunchedEffect(Unit){while(true){
+  nowMs=System.currentTimeMillis(); val cal=Calendar.getInstance(); val hr=cal.get(Calendar.HOUR_OF_DAY)
+  if(cal.get(Calendar.MINUTE)==0&&greetedHour!=hr){
+   val g=when(hr){7->"Good morning";12->"Good afternoon";18->"Good evening";else->null}
+   if(g!=null){greetedHour=hr;notifyZenni(ctx,"Zenni","$g, Administrator. I am here when you need me.",100+hr)}}
+  val due=reminders.filter{it.at<=nowMs}
+  due.forEach{notifyZenni(ctx,"Zenni reminder",it.text,(it.at%100000).toInt());reminders.remove(it)}
+  delay(15000)}}
+ LaunchedEffect(chat.msgs.size,pending){
+  if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
+ LaunchedEffect(currentId){if(editingIndex!=null)input="";editingIndex=null;bubbleMenu=null}
+ fun newChat(close:Boolean=true){lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id;if(close)scope.launch{drawer.close()}}
+ fun deleteChat(c:Chat){val wasCurrent=currentId==c.id;chats.remove(c);editingIndex=null;bubbleMenu=null
+  if(chats.none{!it.archived})newChat(false)
+  else if(wasCurrent)currentId=chats.first{!it.archived}.id}
+ fun send(){
+  val typed=input.trim()
+  val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
+  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""
+  editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
+  if(chat.msgs.isEmpty()&&chat.title=="New chat") chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
+  if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
+  if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
+  val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
+  val remAt=Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[4].ifEmpty{"your reminder"}+" at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
+  val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[3].ifEmpty{"your reminder"}+" in "+it.groupValues[1]+" "+it.groupValues[2])}
+  var confirm:String?=null
+  if(remAt!=null){val hhRaw=remAt.groupValues[2].toInt();val mmRaw=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
+   if(hhRaw>23||mmRaw>59||(ap.isNotEmpty()&&hhRaw !in 1..12))confirm="That time does not exist, Administrator. Give me a real one, like 4pm or 16:30, and I will set it."
+   var hh=hhRaw.coerceAtMost(23);val mm=mmRaw.coerceAtMost(59)
+   if(ap=="pm"&&hh<12)hh+=12; if(ap=="am"&&hh==12)hh=0
+   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,if(ap.isEmpty()&&hh in 1..12)hh%12 else hh);set(Calendar.MINUTE,mm);set(Calendar.SECOND,0)}
+   if(ap.isEmpty()&&hh in 1..12){while(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.HOUR_OF_DAY,12)}
+   else if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
+   val low=typed.lowercase()
+   if(low.contains("tomorrow")){while(cal.timeInMillis<System.currentTimeMillis()+43200000L)cal.add(Calendar.DAY_OF_YEAR,1)}
+   val wd=listOf("sunday","monday","tuesday","wednesday","thursday","friday","saturday").indexOfFirst{low.contains(it)}
+   if(wd>=0){var guard=0;while(cal.get(Calendar.DAY_OF_WEEK)!=wd+1&&guard<8){cal.add(Calendar.DAY_OF_YEAR,1);guard++}}
+   if(confirm==null){reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis));scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni reminder",remAt.groupValues[1].trim(),(cal.timeInMillis%100000).toInt())
+   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabel(cal.timeInMillis)}. It will come as a notification, not in this chat."}}
+  else if(remIn!=null){val amtRaw=remIn.groupValues[2].toLongOrNull();val amt=amtRaw?.coerceIn(1L,10000L)?:10000L;val mult=when{remIn.groupValues[3].startsWith("day")->86400000L;remIn.groupValues[3].startsWith("hour")->3600000L;else->60000L}
+   val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at));scheduleZenniAlarm(ctx,at,"Zenni reminder",remIn.groupValues[1].trim(),(at%100000).toInt())
+   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabel(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
+  pending++;pendingChats.add(chat.id)
+  val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
+   val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+ }
+ ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
+  ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
+   Column(Modifier.fillMaxSize().padding(18.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){Orb(44.dp);Spacer(Modifier.width(12.dp))
+     Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=4.sp)
+     Spacer(Modifier.weight(1f))
+     LineIcon("x",muted,Modifier.size(22.dp).clickable{scope.launch{drawer.close()}}.padding(2.dp))}
+    Spacer(Modifier.height(18.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFFC9B8FF),Color(0xFF8B5CF6)))).clickable{newChat()}.padding(16.dp),contentAlignment=Alignment.Center){
+     Row(verticalAlignment=Alignment.CenterVertically){
+      LineIcon("newchat",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
+      Text("New Chat",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp)}}
+    Spacer(Modifier.height(14.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("search",muted,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))
+     BasicTextField(search,{search=it},Modifier.weight(1f),textStyle=TextStyle(color=Cream,fontSize=16.sp),decorationBox={if(search.isEmpty())Text("Search chats",color=muted);it()})}
+    val shown=chats.filter{!it.archived&&(search.isEmpty()||it.title.contains(search,true))}
+    LazyColumn(Modifier.weight(1f)){
+     val pinned=shown.filter{it.pinned}; val recent=shown.filter{!it.pinned}
+     if(pinned.isNotEmpty()){item{Text("P I N N E D",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
+      items(pinned,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}}
+     item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
+      items(recent,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}
+      val arch=chats.filter{it.archived}
+      if(arch.isNotEmpty()){
+       item{Row(Modifier.fillMaxWidth().clickable{showArch=!showArch}.padding(top=22.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+        Text("A R C H I V E D  (${arch.size})",color=muted,fontSize=12.sp);Spacer(Modifier.width(8.dp))
+        LineIcon(if(showArch)"chevU" else "chevD",muted,Modifier.size(16.dp))}}
+       if(showArch)items(arch,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{}){deleteChat(c)}}
+      }
+      item{Text("Long-press a chat to rename, pin, archive, or delete it.",color=muted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=26.dp,bottom=10.dp))}
+    }
+    HorizontalDivider(color=Color(0xFF32205C))
+    Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("paw",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+     Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+     Text("Settings",color=fg,fontSize=17.sp)}
+     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("shield",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+      Text("Administrator",color=fg,fontSize=17.sp)}
+   }
+  }
+ }){
+  Column(Modifier.fillMaxSize().background(bg).systemBarsPadding().imePadding()){
+   Row(Modifier.fillMaxWidth().background(if(dark)Color(0xFF2A1850) else LightPanel).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+    CircleIcon("menu",if(dark)GoldLight else Color(0xFF2A1850),dark){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
+    Orb(48.dp)
+    Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=10.sp)
+    Spacer(Modifier.weight(1f))
+    CircleIcon("newchat",if(dark)GoldLight else Color(0xFF2A1850),dark){newChat()}
+   }
+   HorizontalDivider(color=Color(0xFF32205C))
+   Box(Modifier.weight(1f).fillMaxWidth()){
+    if(chat.msgs.isEmpty()){
+     Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+      Orb(150.dp); Spacer(Modifier.height(18.dp))
+      Text("Zenni",color=accent,fontSize=44.sp,fontWeight=FontWeight.Bold)
+      Text(Lines[chat.line%Lines.size],color=muted,fontSize=16.sp,modifier=Modifier.padding(horizontal=36.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+     }
+    } else {
+     LazyColumn(state=listState,modifier=Modifier.fillMaxSize().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(vertical=14.dp)){
+      itemsIndexed(chat.msgs){idx,m->
+       if(m.user){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.pastedWords>0)Arrangement.Start else Arrangement.End){
+         Box{
+          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFFD9A441) else Color(0xFFC98F2D)).border(1.dp,Color(0xFFF0C978),RoundedCornerShape(24.dp))
+           .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
+           .padding(horizontal=16.dp,vertical=12.dp)){
+           if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
+             LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
+             Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=Muted,fontSize=12.sp)}
+            else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}
+          DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
+           DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
+            val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()},
+            leadingIcon={LineIcon("copy",GoldLight,Modifier.size(20.dp))})
+           DropdownMenuItem({Text("Edit",color=Cream)},{bubbleMenu=null;editingIndex=idx;if(m.pastedWords>0){pasted=m.text;input=""}else{input=m.text;pasted=""}},
+            leadingIcon={LineIcon("newchat",GoldLight,Modifier.size(20.dp))})
+          }}}
+       } else {
+        var open by remember{mutableStateOf(false)}
+        Column(Modifier.fillMaxWidth().padding(end=24.dp)){
+         Row(Modifier.clickable{open=!open}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+          LoadingCat(30.dp,spinning=false);Spacer(Modifier.width(8.dp))
+          Text(if(open)"Hide thinking" else "Show thinking",color=muted,fontSize=14.sp)
+          Spacer(Modifier.width(4.dp));Text(if(open)"\u2304" else ">",color=muted,fontSize=14.sp)}
+         if(open){Text(if(m.deep)"Read it  \u00b7  Checked local  \u00b7  Needs Deep brain" else "Read it  \u00b7  Understood it  \u00b7  Answered locally",color=muted,fontSize=12.sp,modifier=Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp))}
+         Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
+         Spacer(Modifier.height(6.dp))
+         Row(verticalAlignment=Alignment.CenterVertically){
+          LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
+          Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
+           val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+           cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()}.padding(4.dp))
+          Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
+        }
+       }
+      }
+      if(pendingChats.contains(currentId)){item{Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){LoadingCat(30.dp,spinning=true);Spacer(Modifier.width(8.dp));Text("Thinking",color=muted,fontSize=14.sp)}}}
+     }
+     val farUp by remember{derivedStateOf{val i=listState.layoutInfo;i.totalItemsCount>0&&(i.visibleItemsInfo.lastOrNull()?.index?:0)<i.totalItemsCount-1}}
+     if(farUp){
+      Box(Modifier.align(Alignment.BottomEnd).padding(end=16.dp,bottom=12.dp).size(38.dp).clip(CircleShape).background(Panel2).border(1.dp,Gold,CircleShape).clickable{scope.launch{listState.scrollToItem(chat.msgs.lastIndex,100000)}},contentAlignment=Alignment.Center){
+       ArrowIcon(false,Gold)}
+     }
+    }
+   }
+   Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(if(dark)Color(0xFF3A2270) else Color(0xFFC9BBE6)).border(1.dp,Color(0xFF54388F),RoundedCornerShape(32.dp)).padding(14.dp)){
+    if(editingIndex!=null){
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("newchat",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
+      Text("Editing message. Send to re-answer.",color=accent,fontSize=13.sp,modifier=Modifier.weight(1f))
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{editingIndex=null;input=""})}
+     Spacer(Modifier.height(10.dp))}
+    if(pasted.isNotEmpty()){
+     Box(Modifier.width(170.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF170C2E)).padding(16.dp)){
+      Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+        LineIcon("doc",GoldLight,Modifier.size(36.dp));Spacer(Modifier.height(14.dp))
+        Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold)
+       Text("${pasted.trim().split(Regex("\\s+")).size} words",color=muted,fontSize=12.sp)}
+      Box(Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).background(Panel2).clickable{pasted=""},contentAlignment=Alignment.Center){
+       LineIcon("x",Cream,Modifier.size(15.dp))}}
+     Spacer(Modifier.height(10.dp))}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom){
+     LineIcon("plus",accent,Modifier.size(26.dp).clickable{Toast.makeText(ctx,"Attach comes with the file layer",Toast.LENGTH_SHORT).show()}.padding(bottom=8.dp))
+     Spacer(Modifier.width(10.dp))
+     BasicTextField(input,{v->
+       if(v.length-input.length>60&&v.length>80){val add=if(input.isNotEmpty()&&v.startsWith(input))v.removePrefix(input).trim() else v.trim();pasted=if(pasted.isEmpty())add else pasted+"\n\n"+add}else input=v},
+      Modifier.weight(1f).heightIn(min=28.dp,max=110.dp).padding(bottom=8.dp),
+      textStyle=TextStyle(color=fg,fontSize=(textSize+1).sp),
+      decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
+     Spacer(Modifier.width(10.dp))
+     Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Color(0xFF4A2E8C) else Gold).clickable{send()},contentAlignment=Alignment.Center){
+      ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())(if(dark)muted else Color(0xFF8B76BE)) else Color(0xFF1B0F33))}}
+   }
+  }
+ }
+ if(showSettings){
+  ModalBottomSheet(onDismissRequest={showSettings=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
+   Column(Modifier.fillMaxWidth().padding(24.dp)){
+    Row{Text("Settings",color=accent,fontSize=28.sp,fontFamily=FontFamily.Serif);Spacer(Modifier.weight(1f))
+     LineIcon("x",fg,Modifier.size(22.dp).clickable{showSettings=false})}
+    Spacer(Modifier.height(22.dp)); Text("T E X T   S I Z E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+     Box(Modifier.size(46.dp).clip(CircleShape).background(Panel2).clickable{if(textSize>13f)textSize-=1f},contentAlignment=Alignment.Center){Text("A-",color=Cream,fontWeight=FontWeight.Bold)}
+     Text("  ${textSize.toInt()}  ",color=fg,fontSize=18.sp,modifier=Modifier.weight(1f))
+     Box(Modifier.size(46.dp).clip(CircleShape).background(Gold).clickable{if(textSize<24f)textSize+=1f},contentAlignment=Alignment.Center){Text("A+",color=Color(0xFF1B0F33),fontWeight=FontWeight.Bold)}}
+    Spacer(Modifier.height(8.dp)); Text("Preview text at this size.",color=fg,fontSize=textSize.sp)
+    Spacer(Modifier.height(22.dp)); Text("Z E N N I   C L O C K",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
+     Text(clockLabel(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
+     Text("I greet you by notification at 7:00 AM, 12:00 PM and 6:00 PM. Those greetings never enter your chats.",color=muted,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
+     Text("Say: remind me to drink water at 4pm, or remind me to rest in 20 minutes.",color=accent,lineHeight=21.sp,modifier=Modifier.padding(top=8.dp))
+     if(reminders.isEmpty())Text("No reminders set.",color=muted,modifier=Modifier.padding(top=10.dp))
+     reminders.forEach{r->Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
+      Text("${clockLabel(r.at)}  ${r.text}",color=fg,modifier=Modifier.weight(1f))
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{reminders.remove(r)})}}
+     Spacer(Modifier.height(12.dp))
+     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Panel2).clickable{
+      val hr=Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+      val g=if(hr<12)"Good morning" else if(hr<18)"Good afternoon" else "Good evening"
+      scheduleZenniAlarm(ctx,System.currentTimeMillis()+5000,"Zenni","$g, Administrator. I am here when you need me.",999);Toast.makeText(ctx,"Leave Zenni now. Test in 5 seconds.",Toast.LENGTH_LONG).show()
+      Toast.makeText(ctx,"Greeting sent as notification",Toast.LENGTH_SHORT).show()}.padding(horizontal=16.dp,vertical=12.dp)){
+      Text("Test greeting notification",color=Cream)}} 
+    Spacer(Modifier.height(22.dp)); Text("A P I   K E Y",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
+     BasicTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(apiKey.isEmpty())Text("Paste your API key",color=muted);it()})}
+    Spacer(Modifier.height(22.dp))
+    Row{Text("U S A G E",color=muted,fontSize=12.sp);Spacer(Modifier.weight(1f));Text("Used: 0 / Left: --",color=fg)}
+    Spacer(Modifier.height(18.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).clickable{dark=!dark}.padding(16.dp)){
+     Text("A P P E A R A N C E",color=muted,fontSize=12.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+    Spacer(Modifier.height(20.dp))
+    Text("The API is only for Deep answers. Everything else is answered locally, on your device.",color=muted,lineHeight=22.sp)
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment=Alignment.CenterVertically){LoadingCat(52.dp);Spacer(Modifier.width(12.dp));Text("L O A D I N G",color=muted,fontSize=12.sp)}
+    Spacer(Modifier.height(16.dp))
+    Text("Chats saving permanently is the next layer. The API key above is not saved yet.",color=muted,lineHeight=22.sp)
+    Spacer(Modifier.height(28.dp))
+   }
+  }
+ }
+}
+
+@Composable fun ChatRow(c:Chat,active:Boolean,fg:Color,onClick:()->Unit,onArchive:()->Unit,onDelete:()->Unit){
+ var menu by remember{mutableStateOf(false)}; var rename by remember{mutableStateOf(false)}
+ Box{
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+   .background(if(active)Color(0xFF2E1D57) else Color.Transparent)
+   .then(if(active)Modifier.border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(16.dp)) else Modifier)
+   .pointerInput(c.id){detectTapGestures(onTap={onClick()},onLongPress={menu=true})}
+   .padding(14.dp)){
+   Row{if(c.pinned){LineIcon("pin",GoldLight,Modifier.size(16.dp));Spacer(Modifier.width(6.dp))}
+     Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+    Text(run{val d=(System.currentTimeMillis()-c.createdAt)/60000;when{d<1L->"Now";d<60L->"${d}m";d<1440L->"${d/60}h";else->"${d/1440}d"}},color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
+   val last=c.msgs.lastOrNull{it.pastedWords==0}?.text?:"No messages yet"
+   Text(last.replace("\n"," "),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().padding(top=4.dp))
+  }
+  if(menu)Dialog(onDismissRequest={menu=false}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF3B2373)).padding(18.dp)){
+    Text(c.title,color=Cream,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(6.dp))
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF54388F)).clickable{menu=false;rename=true}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("edit",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{c.pinned=!c.pinned;menu=false}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon(if(c.pinned)"unpin" else "pin",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{menu=false;c.archived=!c.archived;if(c.archived)onArchive()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("archive",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{menu=false;onDelete()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Delete",color=Color(0xFFFF7A6B),fontSize=17.sp)}
+   }}
+ }
+ if(rename){
+  var name by remember{mutableStateOf(c.title)}
+  AlertDialog(onDismissRequest={rename=false},containerColor=Color(0xFF2E1D57),titleContentColor=Cream,textContentColor=Cream,title={Text("Rename chat")},
+   text={OutlinedTextField(name,{name=it},singleLine=true,colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Cream,unfocusedTextColor=Cream,cursorColor=GoldLight,focusedBorderColor=GoldLight,unfocusedBorderColor=Muted))},
+   confirmButton={TextButton({if(name.isNotBlank())c.title=name;rename=false}){Text("Save")}},
+   dismissButton={TextButton({rename=false}){Text("Cancel")}})
+ }
+}
