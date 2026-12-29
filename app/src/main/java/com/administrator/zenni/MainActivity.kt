@@ -17,7 +17,6 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var emptyText: TextView
     private lateinit var title: TextView
-    private lateinit var toggleBtn: Button
     private lateinit var input: EditText
     private lateinit var tray: LinearLayout
 
@@ -58,7 +57,7 @@ class MainActivity : Activity() {
         wrap.addView(bubble)
         if (tag != null) {
             wrap.addView(TextView(this).apply {
-                this.text = "【entity-Zenni¦canonical_name=Zenni】 • $tag"
+                this.text = " Zenni • $tag"
                 textSize = 12f
                 setTextColor(Color.GRAY)
                 setPadding(16, 6, 16, 0)
@@ -72,30 +71,28 @@ class MainActivity : Activity() {
         val m = msg.lowercase().trim()
         return when {
             m in listOf("hi", "hello", "hey", "heloo", "helo") ->
-                "Hey. I'm here. Ask me something, or give me one word for its meaning." to "Local"
+                "Hey. I am here. Ask me something, or give me one word for its meaning." to "Local"
             m.contains("code") || m.length > 140 ->
-                "That needs my Deep brain. API connects in the next step, then I'll save the answer so I can answer locally next time." to "Deep"
+                "That needs my Deep brain. API connects in the next step, then I will save the answer so I can answer locally next time." to "Deep"
             !m.contains(" ") ->
-                "$msg\n\nDictionary brain connects next. For now I'm just proving the design works." to "Local"
+                "$msg\n\nDictionary brain connects next. For now I am just proving the design works." to "Local"
             else ->
-                "I heard you: \"$msg\"\n\nLocal brain is still being built, so I'm not faking a smart answer yet." to "Local"
+                "I heard you: \"$msg\"\n\nLocal brain is still being built, so I am not faking a smart answer yet." to "Local"
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg())
         }
-
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(24, 36, 24, 20)
         }
-        toggleBtn = Button(this).apply {
+        val toggleBtn = Button(this).apply {
             text = "☀"
             setTextColor(gold())
             setBackgroundColor(Color.TRANSPARENT)
@@ -104,11 +101,7 @@ class MainActivity : Activity() {
                 dark = !dark
                 text = if (dark) "☀" else "☾"
                 root.setBackgroundColor(bg())
-                title.setTextColor(gold())
-                emptyText.setTextColor(gold())
                 input.setTextColor(fg())
-                Toast.makeText(this@MainActivity,
-                    if (dark) "Dark mode" else "Light mode", Toast.LENGTH_SHORT).show()
             }
         }
         title = TextView(this).apply {
@@ -116,8 +109,7 @@ class MainActivity : Activity() {
             textSize = 28f
             setTextColor(gold())
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val gear = Button(this).apply {
             text = "⚙"
@@ -125,19 +117,14 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             textSize = 22f
             setOnClickListener {
-                Toast.makeText(this@MainActivity,
-                    "Settings: API key + usage comes with Deep brain",
-                    Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, "Settings: API key + usage comes with Deep brain", Toast.LENGTH_LONG).show()
             }
         }
         topBar.addView(toggleBtn); topBar.addView(title); topBar.addView(gear)
-
         val goldLine = View(this).apply {
             setBackgroundColor(gold())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 3)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 3)
         }
-
         chatBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 24, 32, 24)
@@ -149,13 +136,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         chatBox.addView(emptyText)
-
         scroll = ScrollView(this).apply {
             addView(chatBox)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-
         tray = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -166,7 +150,6 @@ class MainActivity : Activity() {
                 textSize = 15f
             })
         }
-
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -178,20 +161,20 @@ class MainActivity : Activity() {
             setTextColor(gold())
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener {
-                tray.visibility =
-                    if (tray.visibility == View.GONE) View.VISIBLE else View.GONE
+                tray.visibility = if (tray.visibility == View.GONE) View.VISIBLE else View.GONE
             }
         }
         input = EditText(this).apply {
-            hint = "Message 【entity-Zenni¦canonical_name=Zenni】..."
+            hint = "Message Zenni..."
             setHintTextColor(Color.GRAY)
             setTextColor(fg())
-            layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val send = Button(this).apply {
             text = "➤"
             setTextColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(130, 130)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#555555"))
@@ -211,13 +194,11 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {
                 val has = !s.isNullOrBlank()
                 send.isEnabled = has
-                (send.background as GradientDrawable).setColor(
-                    if (has) gold() else Color.parseColor("#555555"))
+                (send.background as GradientDrawable).setColor(if (has) gold() else Color.parseColor("#555555"))
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-
         bottom.addView(plus); bottom.addView(input); bottom.addView(send)
         root.addView(topBar); root.addView(goldLine)
         root.addView(scroll); root.addView(tray); root.addView(bottom)
