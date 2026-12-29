@@ -34,7 +34,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.*
 
 data class Msg(val text:String,val user:Boolean)
-data class Chat(val id:Int,var title:String,val msgs:MutableList<Msg> = mutableStateListOf(),var pinned:Boolean=false,var archived:Boolean=false)
+class Chat(val id:Int,title0:String){
+ var title by mutableStateOf(title0)
+ val msgs:MutableList<Msg> = mutableStateListOf()
+ var pinned by mutableStateOf(false)
+ var archived by mutableStateOf(false)
+}
 
 val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
 val Bg=Color(0xFF150B26); val Panel=Color(0xFF2B1C4E); val Panel2=Color(0xFF36235F)
@@ -176,10 +181,10 @@ class MainActivity:ComponentActivity(){
     LazyColumn(Modifier.weight(1f)){
      val pinned=shown.filter{it.pinned}; val recent=shown.filter{!it.pinned}
      if(pinned.isNotEmpty()){item{Text("P I N N E D",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
-      items(pinned){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}}){
+      items(pinned){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat()}}){
        chats.remove(c); if(currentId==c.id&&chats.isNotEmpty())currentId=chats.first().id}}}
      item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
-     items(recent){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}}){
+     items(recent){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat()}}){
       chats.remove(c); if(currentId==c.id&&chats.isNotEmpty())currentId=chats.first().id}}
     }
     HorizontalDivider(color=Color(0xFF32205C))
@@ -311,7 +316,7 @@ class MainActivity:ComponentActivity(){
  }
 }
 
-@Composable fun ChatRow(c:Chat,active:Boolean,fg:Color,onClick:()->Unit,onDelete:()->Unit){
+@Composable fun ChatRow(c:Chat,active:Boolean,fg:Color,onClick:()->Unit,onArchive:()->Unit,onDelete:()->Unit){
  var menu by remember{mutableStateOf(false)}; var rename by remember{mutableStateOf(false)}
  Box{
   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -328,7 +333,7 @@ class MainActivity:ComponentActivity(){
    DropdownMenuItem({Text(c.title,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)},{})
    DropdownMenuItem({Text("Rename",color=Cream)},{menu=false;rename=true},leadingIcon={LineIcon("edit",GoldLight,Modifier.size(20.dp))})
    DropdownMenuItem({Text(if(c.pinned)"Unpin" else "Pin",color=Cream)},{c.pinned=!c.pinned;menu=false},leadingIcon={LineIcon("pin",GoldLight,Modifier.size(20.dp))})
-   DropdownMenuItem({Text("Archive",color=Cream)},{c.archived=true;menu=false},leadingIcon={LineIcon("archive",GoldLight,Modifier.size(20.dp))})
+   DropdownMenuItem({Text("Archive",color=Cream)},{menu=false;c.archived=true;onArchive()},leadingIcon={LineIcon("archive",GoldLight,Modifier.size(20.dp))})
    DropdownMenuItem({Text("Delete",color=Color(0xFFFF7A6B))},{menu=false;onDelete()},leadingIcon={LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(20.dp))})
   }
  }
