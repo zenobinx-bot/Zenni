@@ -51,7 +51,49 @@ fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
 fun clockLabel(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
  var h=c.get(Calendar.HOUR); if(h==0)h=12
  return "%d:%02d %s".format(h,c.get(Calendar.MINUTE),if(c.get(Calendar.AM_PM)==0)"AM" else "PM")}
-class Chat(val id:Int,title0:String){
+val Lines=listOf(
+ "Tomorrow is already whispering.",
+ "Every shadow knows where the light has been.",
+ "The stars never explain themselves.",
+ "Wonder is a door left slightly open.",
+ "Somewhere, a question is learning to fly.",
+ "The night keeps what the day overlooks.",
+ "Small sparks have large imaginations.",
+ "Not all journeys need a road.",
+ "Time hides letters in ordinary moments.",
+ "The horizon is only a polite suggestion.",
+ "Every silence is halfway through a story.",
+ "A dream is a map drawn in pencil.",
+ "The unknown is patient with the brave.",
+ "Even dust remembers being part of a star.",
+ "Some beginnings arrive disguised as endings.",
+ "The sky has never finished a sentence.",
+ "Curiosity is a lantern that feeds on darkness.",
+ "Perhaps the answer is still on its way.",
+ "A single question can rearrange a world.",
+ "The quietest seeds hold the loudest forests.",
+ "The universe rarely runs out of surprises.",
+ "Somewhere, an interesting thought is waiting.",
+ "Even the stars have unfinished stories.",
+ "A strange little thought crossed the horizon.",
+ "The world is bigger than its explanations.",
+ "Every mystery begins somewhere.",
+ "Perhaps the impossible is simply unexplored.",
+ "The curious never really arrive at the end.",
+ "A thousand thoughts, one beginning.",
+ "The moon keeps secrets from the daylight.",
+ "Some answers are hiding inside better questions.",
+ "There is poetry in the unexplained.",
+ "A quiet moment before the unknown.",
+ "The ordinary has extraordinary secrets.",
+ "Not every door needs a key.",
+ "Even silence has a language.",
+ "Somewhere beyond certainty lies possibility.",
+ "The universe is an unfinished conversation.",
+ "A new thought is a new territory.",
+ "Perhaps today has a hidden chapter.",
+)
+class Chat(val id:Int,title0:String,val line:Int=0){
  val createdAt=System.currentTimeMillis()
  var title by mutableStateOf(title0)
  val msgs:MutableList<Msg> = mutableStateListOf()
@@ -138,6 +180,8 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
+   "newchat"->{drawArc(color,-35f,290f,false,Offset(w*.10f,h*.10f),androidx.compose.ui.geometry.Size(w*.80f,h*.80f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw*1.5f,cap=StrokeCap.Round));drawLine(color,Offset(w*.5f,h*.32f),Offset(w*.5f,h*.68f),sw*1.5f,StrokeCap.Round);drawLine(color,Offset(w*.32f,h*.5f),Offset(w*.68f,h*.5f),sw*1.5f,StrokeCap.Round)}
+   "paw"->{fun toe(cx:Float,cy:Float,rx:Float,ry:Float)=drawOval(color,Offset(w*(cx-rx),h*(cy-ry)),androidx.compose.ui.geometry.Size(w*rx*2,h*ry*2));toe(.16f,.48f,.11f,.14f);toe(.38f,.28f,.12f,.15f);toe(.63f,.28f,.12f,.15f);toe(.85f,.48f,.11f,.14f);toe(.5f,.72f,.26f,.20f)}
    "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
    "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
@@ -163,7 +207,8 @@ class MainActivity:ComponentActivity(){
  val fg=if(dark)Cream else Color(0xFF221243)
  val muted=if(dark)Muted else Color(0xFF5B4A8A)
  val accent=if(dark)Gold else Color(0xFF6D28D9)
- val chats=remember{mutableStateListOf(Chat(1,"New chat"))}
+ var lineSeed by remember{mutableStateOf((System.currentTimeMillis()%Lines.size).toInt())}
+ val chats=remember{mutableStateListOf(Chat(1,"New chat",lineSeed))}
  var currentId by remember{mutableStateOf(1)}; var nextId by remember{mutableStateOf(2)}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
@@ -187,7 +232,7 @@ class MainActivity:ComponentActivity(){
   delay(15000)}}
  LaunchedEffect(chat.msgs.size,pending){
   if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
- fun newChat(){val c=Chat(nextId++,"New chat");chats.add(0,c);currentId=c.id;scope.launch{drawer.close()}}
+ fun newChat(){lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id;scope.launch{drawer.close()}}
  fun send(){
   val typed=input.trim()
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
@@ -229,7 +274,7 @@ class MainActivity:ComponentActivity(){
     Spacer(Modifier.height(18.dp))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFFC9B8FF),Color(0xFF8B5CF6)))).clickable{newChat()}.padding(16.dp),contentAlignment=Alignment.Center){
      Row(verticalAlignment=Alignment.CenterVertically){
-      LineIcon("edit",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
+      LineIcon("newchat",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
       Text("New Chat",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp)}}
     Spacer(Modifier.height(14.dp))
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
@@ -255,7 +300,7 @@ class MainActivity:ComponentActivity(){
     }
     HorizontalDivider(color=Color(0xFF32205C))
     Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("moon",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+     LineIcon("paw",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
      Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
@@ -272,7 +317,7 @@ class MainActivity:ComponentActivity(){
     Orb(48.dp)
     Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=10.sp)
     Spacer(Modifier.weight(1f))
-    CircleIcon("edit",if(dark)GoldLight else Color(0xFF2A1850),dark){newChat()}
+    CircleIcon("newchat",if(dark)GoldLight else Color(0xFF2A1850),dark){newChat()}
    }
    HorizontalDivider(color=Color(0xFF32205C))
    Box(Modifier.weight(1f).fillMaxWidth()){
@@ -280,7 +325,7 @@ class MainActivity:ComponentActivity(){
      Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
       Orb(150.dp); Spacer(Modifier.height(18.dp))
       Text("Zenni",color=accent,fontSize=44.sp,fontWeight=FontWeight.Bold)
-      Text("Ask. One word works too.",color=muted,fontSize=16.sp)
+      Text(Lines[chat.line%Lines.size],color=muted,fontSize=16.sp,modifier=Modifier.padding(horizontal=36.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
      }
     } else {
      LazyColumn(state=listState,modifier=Modifier.fillMaxSize().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(vertical=14.dp)){
@@ -301,7 +346,7 @@ class MainActivity:ComponentActivity(){
             cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()},
             leadingIcon={LineIcon("copy",GoldLight,Modifier.size(20.dp))})
            DropdownMenuItem({Text("Edit",color=Cream)},{bubbleMenu=null;editingIndex=idx;input=m.text;pasted=""},
-            leadingIcon={LineIcon("edit",GoldLight,Modifier.size(20.dp))})
+            leadingIcon={LineIcon("newchat",GoldLight,Modifier.size(20.dp))})
           }}}
        } else {
         var open by remember{mutableStateOf(false)}
@@ -334,7 +379,7 @@ class MainActivity:ComponentActivity(){
    Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(if(dark)Color(0xFF3A2270) else Color(0xFFC9BBE6)).border(1.dp,Color(0xFF54388F),RoundedCornerShape(32.dp)).padding(14.dp)){
     if(editingIndex!=null){
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-      LineIcon("edit",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
+      LineIcon("newchat",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
       Text("Editing message. Send to re-answer.",color=accent,fontSize=13.sp,modifier=Modifier.weight(1f))
       LineIcon("x",muted,Modifier.size(18.dp).clickable{editingIndex=null;input=""})}
      Spacer(Modifier.height(10.dp))}
