@@ -3,6 +3,11 @@ package com.administrator.zenni
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.compose.ui.window.Dialog
+import java.util.Calendar
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -34,7 +39,20 @@ import kotlinx.coroutines.launch
 import kotlin.math.*
 
 data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
+data class Reminder(val text:String,val at:Long)
+fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
+ val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+ if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("zenni","Zenni",NotificationManager.IMPORTANCE_DEFAULT))
+ val n=android.app.Notification.Builder(ctx,if(Build.VERSION.SDK_INT>=26)"zenni" else "")
+  .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
+  .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
+ try{nm.notify(id,n)}catch(e:Exception){}
+}
+fun clockLabel(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
+ var h=c.get(Calendar.HOUR); if(h==0)h=12
+ return "%d:%02d %s".format(h,c.get(Calendar.MINUTE),if(c.get(Calendar.AM_PM)==0)"AM" else "PM")}
 class Chat(val id:Int,title0:String){
+ val createdAt=System.currentTimeMillis()
  var title by mutableStateOf(title0)
  val msgs:MutableList<Msg> = mutableStateListOf()
  var pinned by mutableStateOf(false)
@@ -42,11 +60,11 @@ class Chat(val id:Int,title0:String){
 }
 
 val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
-val Bg=Color(0xFF1D0E3C); val Panel=Color(0xFF3B2373); val Panel2=Color(0xFF4A2E8C)
+val Bg=Color(0xFF24124A); val Panel=Color(0xFF422A7D); val Panel2=Color(0xFF4A2E8C)
 val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
 val LightBg=Color(0xFFE6DCF5); val LightPanel=Color(0xFFD5C6F0)
 
-fun reply(msg:String,count:Int):String{
+fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
  val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
@@ -55,15 +73,16 @@ fun reply(msg:String,count:Int):String{
   m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
   m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
   m=="end" -> "Ended. I remember that one, it was just now. Want a different angle on it?"
+  pastedWords>0 -> "Got your pasted text ($pastedWords words) \u2014 I've kept it separate from the chat so it doesn't swamp the conversation. What do you want me to do with it: summarize it, explain it, or pull out the key points?"
   !m.contains(" ") -> "$msg\n\nDictionary brain connects in the next layer. I will not fake a meaning before it is loaded."
-  else -> "I heard you.\n\nLocal brain is still being built, so I am not faking a smart answer yet. Deep brain connects with the API layer."
+  else -> "That needs my Deep brain. In the real app I'd use the API for this, then save the answer to answer locally next time."
  }
 }
 
 @Composable fun Orb(size:Dp){
- Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B0F33)),contentAlignment=Alignment.Center){
+ Box(Modifier.size(size).clip(CircleShape).background(Color.Black),contentAlignment=Alignment.Center){
   Image(painterResource(R.drawable.zenni_cat),contentDescription="Zenni",
-   modifier=Modifier.fillMaxSize(.94f).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Fit)}
+   modifier=Modifier.fillMaxSize().clip(CircleShape),contentScale=ContentScale.Crop)}
 }
 @Composable fun LoadingCat(size:Dp){
  val t=rememberInfiniteTransition(label="load")
@@ -105,9 +124,9 @@ fun reply(msg:String,count:Int):String{
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
-   "edit"->{line(.62f,.16f,.86f,.40f);line(.86f,.40f,.38f,.88f);line(.20f,.92f,.38f,.88f);line(.62f,.16f,.20f,.58f);line(.20f,.58f,.20f,.92f)}
+   "edit"->{line(.14f,.34f,.14f,.86f);line(.14f,.86f,.66f,.86f);line(.66f,.86f,.66f,.52f);line(.52f,.14f,.86f,.48f);line(.86f,.48f,.40f,.94f);line(.24f,.98f,.40f,.94f);line(.52f,.14f,.24f,.66f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
-   "gear"->{circ(.5f,.5f,.17f);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.44f*cos(r).toFloat(),.5f+.44f*sin(r).toFloat())}}
+   "gear"->{circ(.5f,.5f,.16f);circ(.5f,.5f,.30f);for(a in 0..7){val r=a*PI/4+PI/8;drawLine(color,Offset(w*(.5f+.30f*cos(r).toFloat()),h*(.5f+.30f*sin(r).toFloat())),Offset(w*(.5f+.46f*cos(r).toFloat()),h*(.5f+.46f*sin(r).toFloat())),sw*1.7f,StrokeCap.Round)}}
    "search"->{circ(.42f,.42f,.27f);line(.62f,.62f,.86f,.86f)}
    "pin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f)}
    "archive"->{line(.16f,.24f,.84f,.24f);line(.22f,.24f,.22f,.84f);line(.78f,.24f,.78f,.84f);line(.22f,.84f,.78f,.84f);line(.40f,.50f,.60f,.50f)}
@@ -117,7 +136,9 @@ fun reply(msg:String,count:Int):String{
    "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
-   "moon"->{circ(.46f,.5f,.34f)}
+   "moon"->{drawArc(color,105f,235f,false,Offset(w*.16f,h*.14f),androidx.compose.ui.geometry.Size(w*.68f,h*.72f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))
+    drawArc(color,100f,220f,false,Offset(w*.34f,h*.10f),androidx.compose.ui.geometry.Size(w*.62f,h*.72f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))}
+   "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
    "doc"->{line(.28f,.12f,.62f,.12f);line(.62f,.12f,.76f,.28f);line(.76f,.28f,.76f,.88f);line(.76f,.88f,.28f,.88f);line(.28f,.88f,.28f,.12f);line(.38f,.42f,.66f,.42f);line(.38f,.58f,.66f,.58f);line(.38f,.72f,.56f,.72f)}
   }
@@ -129,7 +150,9 @@ fun reply(msg:String,count:Int):String{
 }
 
 class MainActivity:ComponentActivity(){
- override fun onCreate(b:Bundle?){super.onCreate(b);setContent{App()}}
+ override fun onCreate(b:Bundle?){super.onCreate(b)
+  if(Build.VERSION.SDK_INT>=33)try{requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),7)}catch(e:Exception){}
+  setContent{App()}}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,10 +168,22 @@ class MainActivity:ComponentActivity(){
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; var apiKey by remember{mutableStateOf("")}
+ var textSize by remember{mutableStateOf(16f)}
+ val reminders=remember{mutableStateListOf<Reminder>()}
+ var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
+ var greetedHour by remember{mutableStateOf(-1)}
  val counts=remember{mutableStateMapOf<String,Int>()}
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
  val listState=rememberLazyListState(); val ctx=LocalContext.current
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
+ LaunchedEffect(Unit){while(true){
+  nowMs=System.currentTimeMillis(); val cal=Calendar.getInstance(); val hr=cal.get(Calendar.HOUR_OF_DAY)
+  if(cal.get(Calendar.MINUTE)==0&&greetedHour!=hr){
+   val g=when(hr){7->"Good morning";12->"Good afternoon";18->"Good evening";else->null}
+   if(g!=null){greetedHour=hr;notifyZenni(ctx,"Zenni","$g, Administrator. I am here when you need me.",100+hr)}}
+  val due=reminders.filter{it.at<=nowMs}
+  due.forEach{notifyZenni(ctx,"Zenni reminder",it.text,(it.at%100000).toInt());reminders.remove(it)}
+  delay(15000)}}
  LaunchedEffect(chat.msgs.size,pending){
   if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
  fun newChat(){val c=Chat(nextId++,"New chat");chats.add(0,c);currentId=c.id;scope.launch{drawer.close()}}
@@ -161,12 +196,24 @@ class MainActivity:ComponentActivity(){
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
   if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
+  val remAt=Regex("remind me(?: to)? (.+?) at (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
+  val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)
+  var confirm:String?=null
+  if(remAt!=null){var hh=remAt.groupValues[2].toInt();val mm=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
+   if(ap=="pm"&&hh<12)hh+=12; if(ap=="am"&&hh==12)hh=0
+   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hh);set(Calendar.MINUTE,mm);set(Calendar.SECOND,0)}
+   if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
+   reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis))
+   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabel(cal.timeInMillis)}. It will come as a notification, not in this chat."}
+  else if(remIn!=null){val amt=remIn.groupValues[2].toLong();val mult=if(remIn.groupValues[3].startsWith("hour"))3600000L else 60000L
+   val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at))
+   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabel(at)}. It will come as a notification, not in this chat."}
   pending++
   scope.launch{delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
-   val r=reply(t,n);chat.msgs.add(Msg(r,false,deep=r.contains("Deep brain")));pending--;delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000)}
+   val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending--;delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
-  ModalDrawerSheet(Modifier.width(320.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
+  ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
    Column(Modifier.fillMaxSize().padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){Orb(44.dp);Spacer(Modifier.width(12.dp))
      Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=4.sp)
@@ -216,7 +263,7 @@ class MainActivity:ComponentActivity(){
    Row(Modifier.fillMaxWidth().background(if(dark)Color(0xFF2A1850) else LightPanel).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     CircleIcon("menu",GoldLight){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
     Orb(48.dp)
-    Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=8.sp)
+    Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=10.sp)
     Spacer(Modifier.weight(1f))
     CircleIcon("edit",GoldLight){newChat()}
    }
@@ -232,7 +279,7 @@ class MainActivity:ComponentActivity(){
      LazyColumn(state=listState,modifier=Modifier.fillMaxSize().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(vertical=14.dp)){
       itemsIndexed(chat.msgs){idx,m->
        if(m.user){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.pastedWords>0)Arrangement.Start else Arrangement.End){
          Box{
           Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFF5B3FA8) else LightPanel).border(1.dp,Color(0xFF7C5CD6),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
@@ -240,7 +287,7 @@ class MainActivity:ComponentActivity(){
            if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
              LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
              Text("Pasted text",color=fg,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=muted,fontSize=12.sp)}
-            else Text(m.text,color=fg,fontSize=16.sp)}
+            else Text(m.text,color=fg,fontSize=textSize.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -258,7 +305,7 @@ class MainActivity:ComponentActivity(){
            Row(Modifier.clickable{open=!open},verticalAlignment=Alignment.CenterVertically){
             Orb(30.dp);Spacer(Modifier.width(8.dp));Text("P R O C E S S",color=accent,fontSize=13.sp,fontWeight=FontWeight.Bold)
             Spacer(Modifier.width(8.dp));LineIcon(if(open)"chevU" else "chevD",accent,Modifier.size(18.dp))}
-           if(open){Spacer(Modifier.height(12.dp));Text(m.text,color=fg,fontSize=16.sp,lineHeight=23.sp)}
+           if(open){Spacer(Modifier.height(12.dp));Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp)}
           }
           Spacer(Modifier.height(6.dp))
           Row(verticalAlignment=Alignment.CenterVertically){
@@ -302,10 +349,10 @@ class MainActivity:ComponentActivity(){
      BasicTextField(input,{v->
        if(v.length-input.length>60&&v.length>80){pasted=v.trim();input=""}else input=v},
       Modifier.weight(1f).heightIn(min=28.dp,max=110.dp).padding(bottom=8.dp),
-      textStyle=TextStyle(color=fg,fontSize=17.sp),
+      textStyle=TextStyle(color=fg,fontSize=(textSize+1).sp),
       decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
      Spacer(Modifier.width(10.dp))
-     Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Panel2 else Gold).clickable{send()},contentAlignment=Alignment.Center){
+     Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Color(0xFF4A2E8C) else Gold).clickable{send()},contentAlignment=Alignment.Center){
       ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())muted else Color(0xFF1B0F33))}}
    }
   }
@@ -315,6 +362,28 @@ class MainActivity:ComponentActivity(){
    Column(Modifier.fillMaxWidth().padding(24.dp)){
     Row{Text("Settings",color=accent,fontSize=28.sp,fontFamily=FontFamily.Serif);Spacer(Modifier.weight(1f))
      LineIcon("x",fg,Modifier.size(22.dp).clickable{showSettings=false})}
+    Spacer(Modifier.height(22.dp)); Text("T E X T   S I Z E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+     Box(Modifier.size(46.dp).clip(CircleShape).background(Panel2).clickable{if(textSize>13f)textSize-=1f},contentAlignment=Alignment.Center){Text("A-",color=Cream,fontWeight=FontWeight.Bold)}
+     Text("  ${textSize.toInt()}  ",color=fg,fontSize=18.sp,modifier=Modifier.weight(1f))
+     Box(Modifier.size(46.dp).clip(CircleShape).background(Gold).clickable{if(textSize<24f)textSize+=1f},contentAlignment=Alignment.Center){Text("A+",color=Color(0xFF1B0F33),fontWeight=FontWeight.Bold)}}
+    Spacer(Modifier.height(8.dp)); Text("Preview text at this size.",color=fg,fontSize=textSize.sp)
+    Spacer(Modifier.height(22.dp)); Text("Z E N N I   C L O C K",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
+     Text(clockLabel(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
+     Text("I greet you by notification at 7:00 AM, 12:00 PM and 6:00 PM. Those greetings never enter your chats.",color=muted,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
+     Text("Say: remind me to drink water at 4pm, or remind me to rest in 20 minutes.",color=accent,lineHeight=21.sp,modifier=Modifier.padding(top=8.dp))
+     if(reminders.isEmpty())Text("No reminders set.",color=muted,modifier=Modifier.padding(top=10.dp))
+     reminders.forEach{r->Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
+      Text("${clockLabel(r.at)}  ${r.text}",color=fg,modifier=Modifier.weight(1f))
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{reminders.remove(r)})}}
+     Spacer(Modifier.height(12.dp))
+     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Panel2).clickable{
+      val hr=Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+      val g=if(hr<12)"Good morning" else if(hr<18)"Good afternoon" else "Good evening"
+      notifyZenni(ctx,"Zenni","$g, Administrator. I am here when you need me.",999)
+      Toast.makeText(ctx,"Greeting sent as notification",Toast.LENGTH_SHORT).show()}.padding(horizontal=16.dp,vertical=12.dp)){
+      Text("Test greeting notification",color=Cream)}} 
     Spacer(Modifier.height(22.dp)); Text("A P I   K E Y",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
      BasicTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(apiKey.isEmpty())Text("Paste your API key",color=muted);it()})}
@@ -345,17 +414,23 @@ class MainActivity:ComponentActivity(){
    .padding(14.dp)){
    Row{if(c.pinned){LineIcon("pin",GoldLight,Modifier.size(16.dp));Spacer(Modifier.width(6.dp))}
      Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-    Text("Now",color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
-   val last=c.msgs.lastOrNull()?.text
-   if(last!=null)Text(last.replace("\n"," "),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().padding(top=4.dp))
+    Text(run{val d=(System.currentTimeMillis()-c.createdAt)/60000;when{d<1L->"Now";d<60L->"${d}m";d<1440L->"${d/60}h";else->"${d/1440}d"}},color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
+   val last=c.msgs.lastOrNull{it.pastedWords==0}?.text?:"No messages yet"
+   Text(last.replace("\n"," "),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().padding(top=4.dp))
   }
-  DropdownMenu(menu,{menu=false},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
-   DropdownMenuItem({Text(c.title,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)},{})
-   DropdownMenuItem({Text("Rename",color=Cream)},{menu=false;rename=true},leadingIcon={LineIcon("edit",GoldLight,Modifier.size(20.dp))})
-   DropdownMenuItem({Text(if(c.pinned)"Unpin" else "Pin",color=Cream)},{c.pinned=!c.pinned;menu=false},leadingIcon={LineIcon("pin",GoldLight,Modifier.size(20.dp))})
-   DropdownMenuItem({Text(if(c.archived)"Unarchive" else "Archive",color=Cream)},{menu=false;c.archived=!c.archived;if(c.archived)onArchive()},leadingIcon={LineIcon("archive",GoldLight,Modifier.size(20.dp))})
-   DropdownMenuItem({Text("Delete",color=Color(0xFFFF7A6B))},{menu=false;onDelete()},leadingIcon={LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(20.dp))})
-  }
+  if(menu)Dialog(onDismissRequest={menu=false}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF3B2373)).padding(18.dp)){
+    Text(c.title,color=Cream,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(6.dp))
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF54388F)).clickable{menu=false;rename=true}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("edit",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{c.pinned=!c.pinned;menu=false}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon(if(c.pinned)"unpin" else "pin",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{menu=false;c.archived=!c.archived;if(c.archived)onArchive()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("archive",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=17.sp)}
+    Row(Modifier.fillMaxWidth().clickable{menu=false;onDelete()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Delete",color=Color(0xFFFF7A6B),fontSize=17.sp)}
+   }}
  }
  if(rename){
   var name by remember{mutableStateOf(c.title)}
