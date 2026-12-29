@@ -48,10 +48,13 @@ object ZenniState{var foreground=false}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
- if(Build.VERSION.SDK_INT>=26){val ch=NotificationChannel("zenni_v3","Zenni",NotificationManager.IMPORTANCE_HIGH)
-  ch.setSound(android.net.Uri.parse("android.resource://"+ctx.packageName+"/raw/zenni_chime"),android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+ if(Build.VERSION.SDK_INT>=26){nm.deleteNotificationChannel("zenni_v2");nm.deleteNotificationChannel("zenni_v3")
+  val ch=NotificationChannel("zenni_v4","Zenni",NotificationManager.IMPORTANCE_HIGH)
+  val rawId=ctx.resources.getIdentifier("zenni_chime","raw",ctx.packageName)
+  val soundUri=if(rawId!=0)android.net.Uri.parse("android.resource://"+ctx.packageName+"/"+rawId) else android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+  ch.setSound(soundUri,android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
   nm.createNotificationChannel(ch)}
- @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v3") else android.app.Notification.Builder(ctx)
+ @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v4") else android.app.Notification.Builder(ctx)
  val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
