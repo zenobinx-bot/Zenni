@@ -85,9 +85,10 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   Image(painterResource(R.drawable.zenni_cat),contentDescription="Zenni",
    modifier=Modifier.fillMaxSize(.96f).clip(CircleShape),contentScale=ContentScale.Fit)}
 }
-@Composable fun LoadingCat(size:Dp){
+@Composable fun LoadingCat(size:Dp,spinning:Boolean=true){
  val t=rememberInfiniteTransition(label="load")
- val angle by t.animateFloat(0f,360f,infiniteRepeatable(tween(1400,easing=LinearEasing)),label="spin")
+ val spin by t.animateFloat(0f,360f,infiniteRepeatable(tween(1400,easing=LinearEasing)),label="spin")
+ val angle=if(spinning)spin else 0f
  Box(Modifier.size(size),contentAlignment=Alignment.Center){
   Canvas(Modifier.fillMaxSize().rotate(angle)){
    val c=center; val r=this.size.minDimension/2
@@ -125,7 +126,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
-   "edit"->{line(.14f,.34f,.14f,.86f);line(.14f,.86f,.66f,.86f);line(.66f,.86f,.66f,.50f);line(.14f,.34f,.42f,.34f);line(.54f,.14f,.86f,.46f);line(.86f,.46f,.38f,.94f);line(.54f,.14f,.38f,.78f);line(.38f,.78f,.38f,.94f)}
+   "edit"->{line(.14f,.36f,.14f,.86f);line(.14f,.86f,.64f,.86f);line(.64f,.86f,.64f,.52f);line(.14f,.36f,.40f,.36f);line(.58f,.10f,.90f,.42f);line(.90f,.42f,.50f,.82f);line(.50f,.82f,.34f,.86f);line(.34f,.86f,.38f,.70f);line(.38f,.70f,.58f,.10f);line(.38f,.70f,.50f,.82f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
    "gear"->{circ(.5f,.5f,.16f);circ(.5f,.5f,.30f);for(a in 0..7){val r=a*PI/4+PI/8;drawLine(color,Offset(w*(.5f+.30f*cos(r).toFloat()),h*(.5f+.30f*sin(r).toFloat())),Offset(w*(.5f+.46f*cos(r).toFloat()),h*(.5f+.46f*sin(r).toFloat())),sw*1.7f,StrokeCap.Round)}}
    "search"->{circ(.42f,.42f,.27f);line(.62f,.62f,.86f,.86f)}
@@ -137,7 +138,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
-   "moon"->{drawArc(color,105f,235f,false,Offset(w*.16f,h*.14f),androidx.compose.ui.geometry.Size(w*.68f,h*.72f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))
+   "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
     drawArc(color,100f,220f,false,Offset(w*.34f,h*.10f),androidx.compose.ui.geometry.Size(w*.62f,h*.72f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))}
    "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
@@ -288,13 +289,13 @@ class MainActivity:ComponentActivity(){
        if(m.user){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.pastedWords>0)Arrangement.Start else Arrangement.End){
          Box{
-          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFF5B3FA8) else Color(0xFF6D4FC2)).border(1.dp,Color(0xFF7C5CD6),RoundedCornerShape(24.dp))
+          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFFD9A441) else Color(0xFFC98F2D)).border(1.dp,Color(0xFFF0C978),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
            .padding(horizontal=16.dp,vertical=12.dp)){
            if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
              LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
              Text("Pasted text",color=fg,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=muted,fontSize=12.sp)}
-            else Text(m.text,color=if(dark)fg else Color.White,fontSize=textSize.sp)}
+            else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -304,30 +305,25 @@ class MainActivity:ComponentActivity(){
             leadingIcon={LineIcon("edit",GoldLight,Modifier.size(20.dp))})
           }}}
        } else {
-        var open by remember{mutableStateOf(true)}
-        Row(Modifier.fillMaxWidth()){
-         Orb(52.dp); Spacer(Modifier.width(8.dp))
-         Column(Modifier.weight(1f)){
-          Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(panel).border(1.dp,Color(0xFF54388F),RoundedCornerShape(24.dp)).padding(18.dp)){
-           Row(Modifier.clickable{open=!open},verticalAlignment=Alignment.CenterVertically){
-            Orb(30.dp);Spacer(Modifier.width(8.dp));Text("P R O C E S S",color=accent,fontSize=13.sp,fontWeight=FontWeight.Bold)
-            Spacer(Modifier.width(8.dp));LineIcon(if(open)"chevU" else "chevD",accent,Modifier.size(18.dp))}
-           if(open){Spacer(Modifier.height(8.dp))
-            Text(if(m.deep)"Read it  \u00b7  Checked local  \u00b7  Needs Deep brain" else "Read it  \u00b7  Understood it  \u00b7  Answered locally",color=muted,fontSize=12.sp)}
-           Spacer(Modifier.height(12.dp));Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp)
-          }
-          Spacer(Modifier.height(6.dp))
-          Row(Modifier.padding(start=6.dp),verticalAlignment=Alignment.CenterVertically){
-           LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
-           Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
-            val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()}.padding(4.dp))
-           Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
-         }
+        var open by remember{mutableStateOf(false)}
+        Column(Modifier.fillMaxWidth().padding(end=24.dp)){
+         Row(Modifier.clickable{open=!open}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+          LoadingCat(30.dp,spinning=false);Spacer(Modifier.width(8.dp))
+          Text(if(open)"Hide thinking" else "Show thinking",color=muted,fontSize=14.sp)
+          Spacer(Modifier.width(4.dp));Text(if(open)"\u2304" else ">",color=muted,fontSize=14.sp)}
+         if(open){Text(if(m.deep)"Read it  \u00b7  Checked local  \u00b7  Needs Deep brain" else "Read it  \u00b7  Understood it  \u00b7  Answered locally",color=muted,fontSize=12.sp,modifier=Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp))}
+         Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
+         Spacer(Modifier.height(6.dp))
+         Row(verticalAlignment=Alignment.CenterVertically){
+          LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
+          Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
+           val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+           cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()}.padding(4.dp))
+          Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
         }
        }
       }
-      if(pending>0){item{Box(Modifier.fillMaxWidth().padding(14.dp)){LoadingCat(64.dp)}}}
+      if(pending>0){item{Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){LoadingCat(30.dp,spinning=true);Spacer(Modifier.width(8.dp));Text("Thinking",color=muted,fontSize=14.sp)}}}
      }
      val farUp by remember{derivedStateOf{val i=listState.layoutInfo;i.totalItemsCount>0&&(i.visibleItemsInfo.lastOrNull()?.index?:0)<i.totalItemsCount-1}}
      if(farUp){
