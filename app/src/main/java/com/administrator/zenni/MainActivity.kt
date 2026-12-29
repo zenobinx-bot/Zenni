@@ -40,10 +40,14 @@ import kotlin.math.*
 
 data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
 data class Reminder(val text:String,val at:Long)
+object ZenniState{var foreground=false}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
+ if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
- if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("zenni","Zenni",NotificationManager.IMPORTANCE_DEFAULT))
- @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni") else android.app.Notification.Builder(ctx)
+ if(Build.VERSION.SDK_INT>=26){val ch=NotificationChannel("zenni_v2","Zenni",NotificationManager.IMPORTANCE_DEFAULT)
+  ch.setSound(android.net.Uri.parse("android.resource://"+ctx.packageName+"/raw/zenni_chime"),android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+  nm.createNotificationChannel(ch)}
+ @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v2") else android.app.Notification.Builder(ctx)
  val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
@@ -195,6 +199,8 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
 }
 
 class MainActivity:ComponentActivity(){
+ override fun onResume(){super.onResume();ZenniState.foreground=true;(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancelAll()}
+ override fun onPause(){ZenniState.foreground=false;super.onPause()}
  override fun onCreate(b:Bundle?){super.onCreate(b)
   if(Build.VERSION.SDK_INT>=33)try{requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),7)}catch(e:Exception){}
   setContent{App()}}
