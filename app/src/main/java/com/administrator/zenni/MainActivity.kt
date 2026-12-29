@@ -43,8 +43,8 @@ data class Reminder(val text:String,val at:Long)
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
  if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("zenni","Zenni",NotificationManager.IMPORTANCE_DEFAULT))
- @Suppress("DEPRECATION") val n:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni") else android.app.Notification.Builder(ctx)
-  .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
+ @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni") else android.app.Notification.Builder(ctx)
+ val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
  try{nm.notify(id,n)}catch(e:Exception){}
