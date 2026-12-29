@@ -139,7 +139,6 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
    "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
-    drawArc(color,100f,220f,false,Offset(w*.34f,h*.10f),androidx.compose.ui.geometry.Size(w*.62f,h*.72f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))}
    "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
    "doc"->{line(.28f,.12f,.62f,.12f);line(.62f,.12f,.76f,.28f);line(.76f,.28f,.76f,.88f);line(.76f,.88f,.28f,.88f);line(.28f,.88f,.28f,.12f);line(.38f,.42f,.66f,.42f);line(.38f,.58f,.66f,.58f);line(.38f,.72f,.56f,.72f)}
