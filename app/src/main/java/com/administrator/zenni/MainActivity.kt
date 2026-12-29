@@ -125,7 +125,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
-   "edit"->{line(.16f,.30f,.16f,.84f);line(.16f,.84f,.70f,.84f);line(.70f,.84f,.70f,.46f);line(.16f,.30f,.46f,.30f);line(.58f,.12f,.88f,.42f);line(.88f,.42f,.44f,.86f);line(.30f,.92f,.44f,.86f);line(.58f,.12f,.30f,.66f);line(.30f,.66f,.30f,.92f)}
+   "edit"->{line(.14f,.34f,.14f,.86f);line(.14f,.86f,.66f,.86f);line(.66f,.86f,.66f,.50f);line(.14f,.34f,.42f,.34f);line(.54f,.14f,.86f,.46f);line(.86f,.46f,.38f,.94f);line(.54f,.14f,.38f,.78f);line(.38f,.78f,.38f,.94f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
    "gear"->{circ(.5f,.5f,.16f);circ(.5f,.5f,.30f);for(a in 0..7){val r=a*PI/4+PI/8;drawLine(color,Offset(w*(.5f+.30f*cos(r).toFloat()),h*(.5f+.30f*sin(r).toFloat())),Offset(w*(.5f+.46f*cos(r).toFloat()),h*(.5f+.46f*sin(r).toFloat())),sw*1.7f,StrokeCap.Round)}}
    "search"->{circ(.42f,.42f,.27f);line(.62f,.62f,.86f,.86f)}
@@ -201,6 +201,10 @@ class MainActivity:ComponentActivity(){
    ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)?.let{
      Regex("remind me(?: to)? (your reminder) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to your reminder at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
   val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (your reminder) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find("remind me to your reminder in "+it.groupValues[1]+" "+it.groupValues[2])}
+   ?:Regex("^(?:in )?(\\d+)\\s*(minute|minutes|min|hour|hours)$",RegexOption.IGNORE_CASE).find(typed.trim())?.let{
+     Regex("remind me(?: to)? (your reminder) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find("remind me to your reminder in "+it.groupValues[1]+" "+it.groupValues[2])}
   var confirm:String?=null
   if(remAt!=null){var hh=remAt.groupValues[2].toInt();val mm=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
    if(ap=="pm"&&hh<12)hh+=12; if(ap=="am"&&hh==12)hh=0
