@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
-data class Msg(val text:String,val user:Boolean)
+data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
 class Chat(val id:Int,title0:String){
  var title by mutableStateOf(title0)
  val msgs:MutableList<Msg> = mutableStateListOf()
@@ -42,7 +42,7 @@ class Chat(val id:Int,title0:String){
 }
 
 val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
-val Bg=Color(0xFF150B26); val Panel=Color(0xFF2B1C4E); val Panel2=Color(0xFF36235F)
+val Bg=Color(0xFF1D0E3C); val Panel=Color(0xFF3B2373); val Panel2=Color(0xFF4A2E8C)
 val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
 val LightBg=Color(0xFFE6DCF5); val LightPanel=Color(0xFFD5C6F0)
 
@@ -117,6 +117,9 @@ fun reply(msg:String,count:Int):String{
    "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
+   "moon"->{circ(.46f,.5f,.34f)}
+   "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
+   "doc"->{line(.28f,.12f,.62f,.12f);line(.62f,.12f,.76f,.28f);line(.76f,.28f,.76f,.88f);line(.76f,.88f,.28f,.88f);line(.28f,.88f,.28f,.12f);line(.38f,.42f,.66f,.42f);line(.38f,.58f,.66f,.58f);line(.38f,.72f,.56f,.72f)}
   }
  }
 }
@@ -140,7 +143,7 @@ class MainActivity:ComponentActivity(){
  var currentId by remember{mutableStateOf(1)}; var nextId by remember{mutableStateOf(2)}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
- var search by remember{mutableStateOf("")}
+ var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; var apiKey by remember{mutableStateOf("")}
  val counts=remember{mutableStateMapOf<String,Int>()}
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
@@ -152,29 +155,30 @@ class MainActivity:ComponentActivity(){
  fun send(){
   val typed=input.trim()
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
-  if(t.isEmpty())return; input=""; pasted=""
+  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""
   editingIndex?.let{idx->while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
   if(chat.msgs.isEmpty()) chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
-  chat.msgs.add(Msg(t,true))
+  if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
+  if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
   pending++
   scope.launch{delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
-   chat.msgs.add(Msg(reply(t,n),false));pending--;delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000)}
+   val r=reply(t,n);chat.msgs.add(Msg(r,false,deep=r.contains("Deep brain")));pending--;delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
-  ModalDrawerSheet(Modifier.width(302.dp),drawerContainerColor=if(dark)Color(0xFF120826) else LightBg){
+  ModalDrawerSheet(Modifier.width(320.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
    Column(Modifier.fillMaxSize().padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){Orb(44.dp);Spacer(Modifier.width(12.dp))
-     Text("Z e n n i",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif)
+     Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=4.sp)
      Spacer(Modifier.weight(1f))
      LineIcon("x",muted,Modifier.size(22.dp).clickable{scope.launch{drawer.close()}}.padding(2.dp))}
     Spacer(Modifier.height(18.dp))
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(GoldLight,Gold))).clickable{newChat()}.padding(16.dp),contentAlignment=Alignment.Center){
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFFC9B8FF),Color(0xFF8B5CF6)))).clickable{newChat()}.padding(16.dp),contentAlignment=Alignment.Center){
      Row(verticalAlignment=Alignment.CenterVertically){
-      LineIcon("edit",Color(0xFF1B0F33),Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
-      Text("New Chat",color=Color(0xFF1B0F33),fontWeight=FontWeight.Bold,fontSize=17.sp)}}
+      LineIcon("edit",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
+      Text("New Chat",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp)}}
     Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("search",muted,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))
      BasicTextField(search,{search=it},Modifier.weight(1f),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(search.isEmpty())Text("Search chats",color=muted);it()})}
     val shown=chats.filter{!it.archived&&(search.isEmpty()||it.title.contains(search,true))}
@@ -186,22 +190,33 @@ class MainActivity:ComponentActivity(){
      item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
      items(recent){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat()}}){
       chats.remove(c); if(currentId==c.id&&chats.isNotEmpty())currentId=chats.first().id}}
+      val arch=chats.filter{it.archived}
+      if(arch.isNotEmpty()){
+       item{Row(Modifier.fillMaxWidth().clickable{showArch=!showArch}.padding(top=22.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+        Text("A R C H I V E D  (${arch.size})",color=muted,fontSize=12.sp);Spacer(Modifier.width(8.dp))
+        LineIcon(if(showArch)"chevU" else "chevD",muted,Modifier.size(16.dp))}}
+       if(showArch)items(arch){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{}){chats.remove(c)}}
+      }
+      item{Text("Long-press a chat to rename, pin, archive, or delete it.",color=muted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=26.dp,bottom=10.dp))}
     }
     HorizontalDivider(color=Color(0xFF32205C))
     Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("sun",accent,Modifier.size(22.dp));Spacer(Modifier.width(10.dp))
-     Text("Appearance",color=fg);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+     LineIcon("moon",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+     Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("gear",accent,Modifier.size(22.dp));Spacer(Modifier.width(10.dp))
-     Text("Settings",color=fg);Spacer(Modifier.weight(1f));Text("Administrator",color=muted,fontSize=12.sp)}
+     LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+     Text("Settings",color=fg,fontSize=17.sp)}
+     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("shield",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+      Text("Administrator",color=fg,fontSize=17.sp)}
    }
   }
  }){
   Column(Modifier.fillMaxSize().background(bg).imePadding()){
-   Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.fillMaxWidth().background(if(dark)Color(0xFF2A1850) else LightPanel).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     CircleIcon("menu",GoldLight){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
-    Box(Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp,Color(0xFF4C3480),RoundedCornerShape(14.dp)).padding(3.dp)){Orb(40.dp)}
-    Spacer(Modifier.width(10.dp)); Text("Z e n n i",color=accent,fontSize=23.sp,fontFamily=FontFamily.Serif)
+    Orb(48.dp)
+    Spacer(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=8.sp)
     Spacer(Modifier.weight(1f))
     CircleIcon("edit",GoldLight){newChat()}
    }
@@ -219,10 +234,13 @@ class MainActivity:ComponentActivity(){
        if(m.user){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
          Box{
-          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(22.dp,22.dp,6.dp,22.dp)).background(if(dark)Color(0xFF2A1A4D) else LightPanel).border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(22.dp,22.dp,6.dp,22.dp))
+          Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFF5B3FA8) else LightPanel).border(1.dp,Color(0xFF7C5CD6),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
            .padding(horizontal=16.dp,vertical=12.dp)){
-           Text(m.text,color=fg,fontSize=16.sp)}
+           if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
+             LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
+             Text("Pasted text",color=fg,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=muted,fontSize=12.sp)}
+            else Text(m.text,color=fg,fontSize=16.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -234,9 +252,9 @@ class MainActivity:ComponentActivity(){
        } else {
         var open by remember{mutableStateOf(true)}
         Row(Modifier.fillMaxWidth()){
-         Orb(46.dp); Spacer(Modifier.width(8.dp))
+         Orb(52.dp); Spacer(Modifier.width(8.dp))
          Column(Modifier.weight(1f)){
-          Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp,22.dp,22.dp,22.dp)).background(panel).padding(16.dp)){
+          Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(panel).border(1.dp,Color(0xFF54388F),RoundedCornerShape(24.dp)).padding(18.dp)){
            Row(Modifier.clickable{open=!open},verticalAlignment=Alignment.CenterVertically){
             Orb(30.dp);Spacer(Modifier.width(8.dp));Text("P R O C E S S",color=accent,fontSize=13.sp,fontWeight=FontWeight.Bold)
             Spacer(Modifier.width(8.dp));LineIcon(if(open)"chevU" else "chevD",accent,Modifier.size(18.dp))}
@@ -248,7 +266,7 @@ class MainActivity:ComponentActivity(){
            Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()}.padding(4.dp))
-           Text("   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
+           Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
          }
         }
        }
@@ -262,7 +280,7 @@ class MainActivity:ComponentActivity(){
      }
     }
    }
-   Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(28.dp)).background(panel).border(1.dp,Color(0xFF4C3480),RoundedCornerShape(28.dp)).padding(14.dp)){
+   Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(if(dark)Color(0xFF3A2270) else LightPanel).border(1.dp,Color(0xFF54388F),RoundedCornerShape(32.dp)).padding(14.dp)){
     if(editingIndex!=null){
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
       LineIcon("edit",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
@@ -270,10 +288,11 @@ class MainActivity:ComponentActivity(){
       LineIcon("x",muted,Modifier.size(18.dp).clickable{editingIndex=null;input=""})}
      Spacer(Modifier.height(10.dp))}
     if(pasted.isNotEmpty()){
-     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if(dark)Color(0xFF170C2E) else LightBg).padding(14.dp)){
-      Column{Text("Pasted text",color=fg,fontWeight=FontWeight.Bold)
-       Text("${pasted.trim().split(Regex("\\s+")).size} words",color=muted,fontSize=12.sp)
-       Text(pasted.replace("\n"," ").take(90),color=muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=6.dp,end=34.dp))}
+     Box(Modifier.width(170.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF170C2E)).padding(16.dp)){
+      Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+        LineIcon("doc",GoldLight,Modifier.size(36.dp));Spacer(Modifier.height(14.dp))
+        Text("Pasted text",color=fg,fontWeight=FontWeight.Bold)
+       Text("${pasted.trim().split(Regex("\\s+")).size} words",color=muted,fontSize=12.sp)}
       Box(Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).background(Panel2).clickable{pasted=""},contentAlignment=Alignment.Center){
        LineIcon("x",Cream,Modifier.size(15.dp))}}
      Spacer(Modifier.height(10.dp))}
@@ -284,7 +303,7 @@ class MainActivity:ComponentActivity(){
        if(v.length-input.length>60&&v.length>80){pasted=v.trim();input=""}else input=v},
       Modifier.weight(1f).heightIn(min=28.dp,max=110.dp).padding(bottom=8.dp),
       textStyle=TextStyle(color=fg,fontSize=17.sp),
-      decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask about the pasted text",color=muted,fontSize=17.sp);it()})
+      decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
      Spacer(Modifier.width(10.dp))
      Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Panel2 else Gold).clickable{send()},contentAlignment=Alignment.Center){
       ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())muted else Color(0xFF1B0F33))}}
@@ -324,7 +343,8 @@ class MainActivity:ComponentActivity(){
    .then(if(active)Modifier.border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(16.dp)) else Modifier)
    .pointerInput(c.id){detectTapGestures(onTap={onClick()},onLongPress={menu=true})}
    .padding(14.dp)){
-   Row{Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+   Row{if(c.pinned){LineIcon("pin",GoldLight,Modifier.size(16.dp));Spacer(Modifier.width(6.dp))}
+     Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
     Text("Now",color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
    val last=c.msgs.lastOrNull()?.text
    if(last!=null)Text(last.replace("\n"," "),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().padding(top=4.dp))
@@ -333,7 +353,7 @@ class MainActivity:ComponentActivity(){
    DropdownMenuItem({Text(c.title,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)},{})
    DropdownMenuItem({Text("Rename",color=Cream)},{menu=false;rename=true},leadingIcon={LineIcon("edit",GoldLight,Modifier.size(20.dp))})
    DropdownMenuItem({Text(if(c.pinned)"Unpin" else "Pin",color=Cream)},{c.pinned=!c.pinned;menu=false},leadingIcon={LineIcon("pin",GoldLight,Modifier.size(20.dp))})
-   DropdownMenuItem({Text("Archive",color=Cream)},{menu=false;c.archived=true;onArchive()},leadingIcon={LineIcon("archive",GoldLight,Modifier.size(20.dp))})
+   DropdownMenuItem({Text(if(c.archived)"Unarchive" else "Archive",color=Cream)},{menu=false;c.archived=!c.archived;if(c.archived)onArchive()},leadingIcon={LineIcon("archive",GoldLight,Modifier.size(20.dp))})
    DropdownMenuItem({Text("Delete",color=Color(0xFFFF7A6B))},{menu=false;onDelete()},leadingIcon={LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(20.dp))})
   }
  }
