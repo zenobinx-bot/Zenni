@@ -73,10 +73,9 @@ fun scheduleZenniAlarm(ctx:Context,at:Long,title:String,text:String,id:Int){
  val am=ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
  val pi=PendingIntent.getBroadcast(ctx,id,Intent(ctx,ZenniAlarmReceiver::class.java).putExtra("title",title).putExtra("text",text).putExtra("id",id),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
  try{
-  if(Build.VERSION.SDK_INT>=31&&am.canScheduleExactAlarms())am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-  else if(Build.VERSION.SDK_INT>=23)am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-  else am.set(AlarmManager.RTC_WAKEUP,at,pi)
- }catch(e:Exception){try{am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)}catch(e2:Exception){}}
+  val show=PendingIntent.getActivity(ctx,id,Intent(ctx,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  am.setAlarmClock(AlarmManager.AlarmClockInfo(at,show),pi)
+ }catch(e:Exception){try{am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)}catch(e2:Exception){try{am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)}catch(e3:Exception){}}}
 }
 fun cancelZenniAlarm(ctx:Context,id:Int){
  val am=ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -104,6 +103,9 @@ fun scheduleGreetings(ctx:Context){
   scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni","$g, Administrator. I am here when you need me.",100+hr)
  }
 }
+fun clockLabelSec(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
+ var h=c.get(Calendar.HOUR); if(h==0)h=12
+ return "%d:%02d:%02d %s".format(h,c.get(Calendar.MINUTE),c.get(Calendar.SECOND),if(c.get(Calendar.AM_PM)==0)"AM" else "PM")}
 fun clockLabel(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
  var h=c.get(Calendar.HOUR); if(h==0)h=12
  return "%d:%02d %s".format(h,c.get(Calendar.MINUTE),if(c.get(Calendar.AM_PM)==0)"AM" else "PM")}
@@ -284,7 +286,7 @@ class MainActivity:ComponentActivity(){
  LaunchedEffect(Unit){while(true){
   nowMs=System.currentTimeMillis()
    if(reminders.removeAll{it.at<=nowMs})saveReminders(ctx,reminders)
-  delay(15000)}}
+  delay(1000)}}
  LaunchedEffect(chat.msgs.size,pending){
   if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
  LaunchedEffect(currentId){if(editingIndex!=null)input="";editingIndex=null;bubbleMenu=null}
@@ -301,12 +303,12 @@ class MainActivity:ComponentActivity(){
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
   if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
-  val remAt=Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
+  val remAt=Regex("remind me(?: to| of| about)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
    ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
-     Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[4].ifEmpty{"your reminder"}+" at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
-  val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find(typed)
-   ?:Regex("remind me in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
-     Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[3].ifEmpty{"your reminder"}+" in "+it.groupValues[1]+" "+it.groupValues[2])}
+     Regex("remind me(?: to| of| about)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[4].ifEmpty{"your reminder"}+" at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
+  val remIn=Regex("remind me(?: to| of| about)? (.+?) in (\\d+)\\s*(second|seconds|sec|minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me in (\\d+)\\s*(second|seconds|sec|minute|minutes|min|hour|hours|day|days)(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to| of| about)? (.+?) in (\\d+)\\s*(second|seconds|sec|minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[3].ifEmpty{"your reminder"}+" in "+it.groupValues[1]+" "+it.groupValues[2])}
   var confirm:String?=null
   if(remAt!=null){val hhRaw=remAt.groupValues[2].toInt();val mmRaw=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
    if(hhRaw>23||mmRaw>59||(ap.isNotEmpty()&&hhRaw !in 1..12))confirm="That time does not exist, Administrator. Give me a real one, like 4pm or 16:30, and I will set it."
@@ -320,10 +322,10 @@ class MainActivity:ComponentActivity(){
    val wd=listOf("sunday","monday","tuesday","wednesday","thursday","friday","saturday").indexOfFirst{Regex("\\bon\\s+"+it+"\\b|\\b"+it+"\\s+(at|by)\\b").containsMatchIn(low)}
    if(wd>=0){var guard=0;while(cal.get(Calendar.DAY_OF_WEEK)!=wd+1&&guard<8){cal.add(Calendar.DAY_OF_YEAR,1);guard++}}
    if(confirm==null){reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis));scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni reminder",remAt.groupValues[1].trim(),(cal.timeInMillis%100000).toInt());saveReminders(ctx,reminders)
-   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabel(cal.timeInMillis)}. It will come as a notification, not in this chat."}}
-  else if(remIn!=null){val amtRaw=remIn.groupValues[2].toLongOrNull();val amt=amtRaw?.coerceIn(1L,10000L)?:10000L;val mult=when{remIn.groupValues[3].startsWith("day")->86400000L;remIn.groupValues[3].startsWith("hour")->3600000L;else->60000L}
+   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabelSec(cal.timeInMillis)}. It will come as a notification, not in this chat."}}
+  else if(remIn!=null){val amtRaw=remIn.groupValues[2].toLongOrNull();val amt=amtRaw?.coerceIn(1L,10000L)?:10000L;val mult=when{remIn.groupValues[3].startsWith("day")->86400000L;remIn.groupValues[3].startsWith("hour")->3600000L;remIn.groupValues[3].startsWith("sec")->1000L;else->60000L}
    val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at));scheduleZenniAlarm(ctx,at,"Zenni reminder",remIn.groupValues[1].trim(),(at%100000).toInt());saveReminders(ctx,reminders)
-   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabel(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
+   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabelSec(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
    val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
@@ -481,7 +483,7 @@ class MainActivity:ComponentActivity(){
     Spacer(Modifier.height(8.dp)); Text("Preview text at this size.",color=fg,fontSize=textSize.sp)
     Spacer(Modifier.height(22.dp)); Text("Z E N N I   C L O C K",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
-     Text(clockLabel(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
+     Text(clockLabelSec(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
      Text("I greet you by notification at 7:00 AM, 12:00 PM and 6:00 PM. Those greetings never enter your chats.",color=muted,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
      Text("Say: remind me to drink water at 4pm, or remind me to rest in 20 minutes.",color=accent,lineHeight=21.sp,modifier=Modifier.padding(top=8.dp))
      if(reminders.isEmpty())Text("No reminders set.",color=muted,modifier=Modifier.padding(top=10.dp))
