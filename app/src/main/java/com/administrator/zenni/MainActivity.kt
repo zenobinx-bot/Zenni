@@ -43,8 +43,9 @@ data class Reminder(val text:String,val at:Long)
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
  if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("zenni","Zenni",NotificationManager.IMPORTANCE_DEFAULT))
- val n=android.app.Notification.Builder(ctx,if(Build.VERSION.SDK_INT>=26)"zenni" else "")
+ val n=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni") else @Suppress("DEPRECATION")android.app.Notification.Builder(ctx)
   .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
+  .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
  try{nm.notify(id,n)}catch(e:Exception){}
 }
@@ -91,11 +92,11 @@ val Lines=listOf(
  "Somewhere beyond certainty lies possibility.",
  "The universe is an unfinished conversation.",
  "A new thought is a new territory.",
- "Perhaps today has a hidden chapter.",
-)
+ "Perhaps today has a hidden chapter.")
 class Chat(val id:Int,title0:String,val line:Int=0){
  val createdAt=System.currentTimeMillis()
  var title by mutableStateOf(title0)
+ var renamed=false
  val msgs:MutableList<Msg> = mutableStateListOf()
  var pinned by mutableStateOf(false)
  var archived by mutableStateOf(false)
@@ -181,7 +182,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "x"->{line(.26f,.26f,.74f,.74f);line(.74f,.26f,.26f,.74f)}
    "plus"->{line(.5f,.20f,.5f,.80f);line(.20f,.5f,.80f,.5f)}
    "newchat"->{drawArc(color,-35f,290f,false,Offset(w*.10f,h*.10f),androidx.compose.ui.geometry.Size(w*.80f,h*.80f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw*1.5f,cap=StrokeCap.Round));drawLine(color,Offset(w*.5f,h*.32f),Offset(w*.5f,h*.68f),sw*1.5f,StrokeCap.Round);drawLine(color,Offset(w*.32f,h*.5f),Offset(w*.68f,h*.5f),sw*1.5f,StrokeCap.Round)}
-   "paw"->{fun toe(cx:Float,cy:Float,rx:Float,ry:Float)=drawOval(color,Offset(w*(cx-rx),h*(cy-ry)),androidx.compose.ui.geometry.Size(w*rx*2,h*ry*2));toe(.16f,.48f,.11f,.14f);toe(.38f,.28f,.12f,.15f);toe(.63f,.28f,.12f,.15f);toe(.85f,.48f,.11f,.14f);toe(.5f,.72f,.26f,.20f)}
+   "paw"->{drawOval(color,Offset(w*.05f,h*.34f),androidx.compose.ui.geometry.Size(w*.22f,h*.28f));drawOval(color,Offset(w*.26f,h*.13f),androidx.compose.ui.geometry.Size(w*.24f,h*.30f));drawOval(color,Offset(w*.51f,h*.13f),androidx.compose.ui.geometry.Size(w*.24f,h*.30f));drawOval(color,Offset(w*.74f,h*.34f),androidx.compose.ui.geometry.Size(w*.22f,h*.28f));drawOval(color,Offset(w*.24f,h*.52f),androidx.compose.ui.geometry.Size(w*.52f,h*.40f))}
    "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
    "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
@@ -213,7 +214,7 @@ class MainActivity:ComponentActivity(){
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; var apiKey by remember{mutableStateOf("")}
+ var showSettings by remember{mutableStateOf(false)}; val pending=remember{mutableStateMapOf<Int,Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var apiKey by remember{mutableStateOf("")}
  var textSize by remember{mutableStateOf(16f)}
  val reminders=remember{mutableStateListOf<Reminder>()}
  var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
@@ -230,39 +231,48 @@ class MainActivity:ComponentActivity(){
   val due=reminders.filter{it.at<=nowMs}
   due.forEach{notifyZenni(ctx,"Zenni reminder",it.text,(it.at%100000).toInt());reminders.remove(it)}
   delay(15000)}}
- LaunchedEffect(chat.msgs.size,pending){
+ LaunchedEffect(chat.msgs.size,pending[chat.id]){
   if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
- fun newChat(){lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id;scope.launch{drawer.close()}}
+ LaunchedEffect(currentId){if(editingIndex!=null){input="";pasted=""};editingIndex=null;bubbleMenu=null}
+ fun newChat(close:Boolean=true){lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id;if(close)scope.launch{drawer.close()}}
+ fun deleteChat(c:Chat){val wasCurrent=currentId==c.id;chats.remove(c);editingIndex=null;bubbleMenu=null
+  if(chats.none{!it.archived})newChat(false)
+  else if(wasCurrent)currentId=chats.first{!it.archived}.id}
  fun send(){
   val typed=input.trim()
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
   if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""
-  editingIndex?.let{idx->while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
-  if(chat.msgs.isEmpty()) chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
+  editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
+  if(chat.msgs.isEmpty()&&!chat.renamed) chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
   if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
   val remAt=Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
-   ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)?.let{
-     Regex("remind me(?: to)? (your reminder) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to your reminder at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
-  val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)
-   ?:Regex("remind me in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find(typed)?.let{
-     Regex("remind me(?: to)? (your reminder) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find("remind me to your reminder in "+it.groupValues[1]+" "+it.groupValues[2])}
-   ?:Regex("^(?:in )?(\\d+)\\s*(minute|minutes|min|hour|hours)$",RegexOption.IGNORE_CASE).find(typed.trim())?.let{
-     Regex("remind me(?: to)? (your reminder) in (\\d+)\\s*(minute|minutes|min|hour|hours)",RegexOption.IGNORE_CASE).find("remind me to your reminder in "+it.groupValues[1]+" "+it.groupValues[2])}
+   ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[4].ifEmpty{"your reminder"}+" at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
+  val remIn=Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find(typed)
+   ?:Regex("remind me in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
+     Regex("remind me(?: to)? (.+?) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[3].ifEmpty{"your reminder"}+" in "+it.groupValues[1]+" "+it.groupValues[2])}
+   ?:Regex("^(?:in )?(\\d+)\\s*(minute|minutes|min|hour|hours|day|days)$",RegexOption.IGNORE_CASE).find(typed.trim())?.let{
+     Regex("remind me(?: to)? (your reminder) in (\\d+)\\s*(minute|minutes|min|hour|hours|day|days)",RegexOption.IGNORE_CASE).find("remind me to your reminder in "+it.groupValues[1]+" "+it.groupValues[2])}
   var confirm:String?=null
-  if(remAt!=null){var hh=remAt.groupValues[2].toInt();val mm=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
+  if(remAt!=null){val hhRaw=remAt.groupValues[2].toInt();val mmRaw=remAt.groupValues[3].toIntOrNull()?:0;val ap=remAt.groupValues[4].lowercase()
+   if(hhRaw>23||mmRaw>59||(ap.isNotEmpty()&&hhRaw !in 1..12))confirm="That time does not exist, Administrator. Give me a real one, like 4pm or 16:30, and I will set it."
+   var hh=hhRaw.coerceAtMost(23);val mm=mmRaw.coerceAtMost(59)
    if(ap=="pm"&&hh<12)hh+=12; if(ap=="am"&&hh==12)hh=0
-   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hh);set(Calendar.MINUTE,mm);set(Calendar.SECOND,0)}
-   if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
-   reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis))
-   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabel(cal.timeInMillis)}. It will come as a notification, not in this chat."}
-  else if(remIn!=null){val amt=remIn.groupValues[2].toLong();val mult=if(remIn.groupValues[3].startsWith("hour"))3600000L else 60000L
+   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,if(ap.isEmpty()&&hh in 1..12)hh%12 else hh);set(Calendar.MINUTE,mm);set(Calendar.SECOND,0)}
+   if(ap.isEmpty()&&hh in 1..12){while(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.HOUR_OF_DAY,12)}
+   else if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
+   if(confirm==null){reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis))
+   confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabel(cal.timeInMillis)}. It will come as a notification, not in this chat."}}
+  else if(remIn!=null){val amt=remIn.groupValues[2].toLongOrNull()?:Long.MAX_VALUE;val unit=remIn.groupValues[3].lowercase();val mult=if(unit.startsWith("day"))86400000L else if(unit.startsWith("hour"))3600000L else 60000L
+   if(amt<1L||amt>365L*86400000L/mult)confirm="I can set reminders from 1 minute up to 1 year ahead. Give me a time in that range."
+   else{
    val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at))
-   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabel(at)}. It will come as a notification, not in this chat."}
-  pending++
-  scope.launch{delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
-   val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending--;delay(40);listState.scrollToItem(chat.msgs.lastIndex,100000)}
+   confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabel(at)}. It will come as a notification, not in this chat."}}
+  pending[chat.id]=(pending[chat.id]?:0)+1
+  val gen=replyGen[chat.id]?:0;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
+   val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);if(gen==(replyGen[chat.id]?:0))chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending[chat.id]=(pending[chat.id]?:1)-1;delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
@@ -277,24 +287,22 @@ class MainActivity:ComponentActivity(){
       LineIcon("newchat",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
       Text("New Chat",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp)}}
     Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(if(dark)Color(0xFF241447) else LightPanel).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("search",muted,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))
      BasicTextField(search,{search=it},Modifier.weight(1f),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(search.isEmpty())Text("Search chats",color=muted);it()})}
     val shown=chats.filter{!it.archived&&(search.isEmpty()||it.title.contains(search,true))}
     LazyColumn(Modifier.weight(1f)){
      val pinned=shown.filter{it.pinned}; val recent=shown.filter{!it.pinned}
      if(pinned.isNotEmpty()){item{Text("P I N N E D",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
-      items(pinned){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat()}}){
-       chats.remove(c); if(currentId==c.id&&chats.isNotEmpty())currentId=chats.first().id}}}
+      items(pinned,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}}
      item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
-     items(recent){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat()}}){
-      chats.remove(c); if(currentId==c.id&&chats.isNotEmpty())currentId=chats.first().id}}
+      items(recent,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}
       val arch=chats.filter{it.archived}
       if(arch.isNotEmpty()){
        item{Row(Modifier.fillMaxWidth().clickable{showArch=!showArch}.padding(top=22.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
         Text("A R C H I V E D  (${arch.size})",color=muted,fontSize=12.sp);Spacer(Modifier.width(8.dp))
         LineIcon(if(showArch)"chevU" else "chevD",muted,Modifier.size(16.dp))}}
-       if(showArch)items(arch){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{}){chats.remove(c)}}
+       if(showArch)items(arch,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{}){deleteChat(c)}}
       }
       item{Text("Long-press a chat to rename, pin, archive, or delete it.",color=muted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=26.dp,bottom=10.dp))}
     }
@@ -311,7 +319,7 @@ class MainActivity:ComponentActivity(){
    }
   }
  }){
-  Column(Modifier.fillMaxSize().background(bg).imePadding()){
+  Column(Modifier.fillMaxSize().background(bg).systemBarsPadding().imePadding()){
    Row(Modifier.fillMaxWidth().background(if(dark)Color(0xFF2A1850) else LightPanel).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     CircleIcon("menu",if(dark)GoldLight else Color(0xFF2A1850),dark){scope.launch{drawer.open()}};Spacer(Modifier.width(8.dp))
     Orb(48.dp)
@@ -338,14 +346,16 @@ class MainActivity:ComponentActivity(){
            .padding(horizontal=16.dp,vertical=12.dp)){
            if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
              LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
-             Text("Pasted text",color=fg,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=muted,fontSize=12.sp)}
+             Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=Muted,fontSize=12.sp)}
             else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()},
             leadingIcon={LineIcon("copy",GoldLight,Modifier.size(20.dp))})
-           DropdownMenuItem({Text("Edit",color=Cream)},{bubbleMenu=null;editingIndex=idx;input=m.text;pasted=""},
+           DropdownMenuItem({Text("Edit",color=Cream)},{bubbleMenu=null;editingIndex=idx
+             if(m.pastedWords>0){pasted=m.text;input=chat.msgs.getOrNull(idx+1)?.takeIf{it.user&&it.pastedWords==0}?.text?:""}
+             else{input=m.text;pasted=""}},
             leadingIcon={LineIcon("newchat",GoldLight,Modifier.size(20.dp))})
           }}}
        } else {
@@ -367,7 +377,7 @@ class MainActivity:ComponentActivity(){
         }
        }
       }
-      if(pending>0){item{Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){LoadingCat(30.dp,spinning=true);Spacer(Modifier.width(8.dp));Text("Thinking",color=muted,fontSize=14.sp)}}}
+      if((pending[currentId]?:0)>0){item{Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){LoadingCat(30.dp,spinning=true);Spacer(Modifier.width(8.dp));Text("Thinking",color=muted,fontSize=14.sp)}}}
      }
      val farUp by remember{derivedStateOf{val i=listState.layoutInfo;i.totalItemsCount>0&&(i.visibleItemsInfo.lastOrNull()?.index?:0)<i.totalItemsCount-1}}
      if(farUp){
@@ -381,14 +391,14 @@ class MainActivity:ComponentActivity(){
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
       LineIcon("newchat",accent,Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
       Text("Editing message. Send to re-answer.",color=accent,fontSize=13.sp,modifier=Modifier.weight(1f))
-      LineIcon("x",muted,Modifier.size(18.dp).clickable{editingIndex=null;input=""})}
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{editingIndex=null;input="";pasted=""})}
      Spacer(Modifier.height(10.dp))}
     if(pasted.isNotEmpty()){
      Box(Modifier.width(170.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF170C2E)).padding(16.dp)){
       Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
         LineIcon("doc",GoldLight,Modifier.size(36.dp));Spacer(Modifier.height(14.dp))
-        Text("Pasted text",color=fg,fontWeight=FontWeight.Bold)
-       Text("${pasted.trim().split(Regex("\\s+")).size} words",color=muted,fontSize=12.sp)}
+        Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold)
+       Text("${pasted.trim().split(Regex("\\s+")).size} words",color=Muted,fontSize=12.sp)}
       Box(Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).background(Panel2).clickable{pasted=""},contentAlignment=Alignment.Center){
        LineIcon("x",Cream,Modifier.size(15.dp))}}
      Spacer(Modifier.height(10.dp))}
@@ -396,7 +406,13 @@ class MainActivity:ComponentActivity(){
      LineIcon("plus",accent,Modifier.size(26.dp).clickable{Toast.makeText(ctx,"Attach comes with the file layer",Toast.LENGTH_SHORT).show()}.padding(bottom=8.dp))
      Spacer(Modifier.width(10.dp))
      BasicTextField(input,{v->
-       if(v.length-input.length>60&&v.length>80){pasted=v.trim();input=""}else input=v},
+       if(v.length-input.length>60&&v.length>80){
+        val start=v.commonPrefixWith(input).length
+        val end=minOf(v.commonSuffixWith(input).length,input.length-start,v.length-start)
+        val added=v.substring(start,v.length-end).trim()
+        pasted=if(pasted.isEmpty())added else pasted+"\n\n"+added
+        input=v.substring(0,start)+v.substring(v.length-end)
+       }else input=v},
       Modifier.weight(1f).heightIn(min=28.dp,max=110.dp).padding(bottom=8.dp),
       textStyle=TextStyle(color=fg,fontSize=(textSize+1).sp),
       decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
@@ -435,7 +451,7 @@ class MainActivity:ComponentActivity(){
       Text("Test greeting notification",color=Cream)}} 
     Spacer(Modifier.height(22.dp)); Text("A P I   K E Y",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
-     BasicTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(apiKey.isEmpty())Text("Paste your API key",color=muted);it()})}
+     BasicTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(apiKey.isEmpty())Text("Paste your API key",color=muted);it()})}
     Spacer(Modifier.height(22.dp))
     Row{Text("U S A G E",color=muted,fontSize=12.sp);Spacer(Modifier.weight(1f));Text("Used: 0 / Left: --",color=fg)}
     Spacer(Modifier.height(18.dp))
@@ -484,8 +500,8 @@ class MainActivity:ComponentActivity(){
  if(rename){
   var name by remember{mutableStateOf(c.title)}
   AlertDialog(onDismissRequest={rename=false},containerColor=Color(0xFF2E1D57),titleContentColor=Cream,textContentColor=Cream,title={Text("Rename chat")},
-   text={OutlinedTextField(name,{name=it},singleLine=true)},
-   confirmButton={TextButton({if(name.isNotBlank())c.title=name;rename=false}){Text("Save")}},
+   text={OutlinedTextField(name,{name=it},singleLine=true,colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Cream,unfocusedTextColor=Cream,cursorColor=GoldLight,focusedBorderColor=GoldLight,unfocusedBorderColor=Muted))},
+   confirmButton={TextButton({if(name.isNotBlank()){c.title=name;c.renamed=true};rename=false}){Text("Save")}},
    dismissButton={TextButton({rename=false}){Text("Cancel")}})
  }
 }
