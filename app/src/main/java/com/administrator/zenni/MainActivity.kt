@@ -310,16 +310,48 @@ fun recallKnowledge(ctx:Context,q:String):String?{
    return a.take(400)}}
  return null}
 
+
+fun emojiReply(msg:String,count:Int):String?{
+ val groups=listOf(
+  listOf("😂","🤣") to listOf("😂 Okay that one got you. What is so funny, Administrator?","Still laughing? Now I need the story.","Third time. Whatever it is, it is winning. Share it.","You are gone. I will wait here laughing with you 😂","At this point we are just laughing at each other. I accept."),
+  listOf("😭","😢","🥲") to listOf("Hey. Why are you crying, Administrator? Talk to me.","Still crying... I am here. What happened?","Third one. This is not a joke anymore, is it? Tell me slowly.","I am not leaving. Cry first, words when you are ready 🫂","Okay, we sit with it together. I am right here."),
+  listOf("😔","🥺","😞","☹️") to listOf("That face. What is weighing on you?","Still low? Tell me the part you keep skipping.","Third time, Administrator. Something is really bothering you.","No fixing yet. Just tell me what today did to you.","I am staying. We do not have to solve it this minute."),
+  listOf("😡","🤬","😤") to listOf("Who annoyed you? Name them.","Still hot. Vent it here, I can take it.","Third one. Okay, full story, no skipping.","Breathe with me first. Then we plan.","Anger noted and respected. What do you want done about it?"),
+  listOf("😍","🥰","❤️","💖","😘") to listOf("Ooh. Who or what got that reaction?","Still in love with it, I see.","Third heart. This is serious now.","Okay lover, tell me everything.","Noted: Administrator is finished. Completely gone 🥰"),
+  listOf("😴","🥱","💤") to listOf("Sleepy? How long have you been awake?","Still tired. Rest is calling you by name.","Third yawn. Administrator, go and lie down.","I will keep watch. You rest.","Sleep wins. I will be here when you wake."),
+  listOf("🤔","🧐") to listOf("Thinking face. What are we solving?","Still thinking. Say the half-formed part.","Third think. Okay, think out loud with me.","We are stuck in the same spot. New angle?","Brain loading... give me the pieces."),
+  listOf("😱","😳","🤯") to listOf("What shocked you like that?","Still shocked. What did you see?","Third one. Okay now I am shocked too.","Tell me before my imagination runs wild.","Administrator.exe has stopped. Restart with details."),
+  listOf("🔥") to listOf("Fire. What is hot right now?","Still burning. Show me.","Third flame. It is officially a blaze.","Okay, heat level rising. Continue.","We are cooking now 🔥"),
+  listOf("👋","🤗") to listOf("👋 Hey Administrator. I see you.","Waving again? I am still here.","Third wave. Are we doing this all day? I am in.","Okay, wave contest. You are winning.","Hello hello hello. Now talk to me."),
+  listOf("💃","🕺","🎶","🎵") to listOf("💃🕺 Music mode. What are we dancing to?","Still dancing. Keep the beat.","Third dance. This is a full performance now.","Encore! Administrator is not stopping.","Okay DJ, next track."),
+  listOf("💀") to listOf("💀 Dead. What killed you?","Still dead. Send help or the joke.","Third skull. You are fully gone.","Rest in peace, Administrator. I will tell your story.","Ghost mode activated 👻"),
+  listOf("👀") to listOf("👀 I see you looking. What did you find?","Still watching. Spill it.","Third eyes. Something is definitely happening.","We are both watching now. What next?","Suspense is killing me. Talk."),
+  listOf("🙏") to listOf("🙏 Please, or thank you? Which one?","Still praying. What are we hoping for?","Third one. I am hoping with you.","Whatever it is, I want it for you too.","Amen to that, Administrator."),
+  listOf("👍") to listOf("👍 Approved. Moving on.","Another thumbs up. Confirmed twice.","Third. Officially sealed.","Okay, we agree completely now.","Stamped and delivered 👍"),
+  listOf("👎") to listOf("👎 Rejected. What went wrong?","Still no. Tell me what you wanted instead.","Third down. Strong feelings. Explain.","Okay, that one is buried. Next idea?","Noted. Never again."),
+  listOf("🥳","🎉") to listOf("🥳 Party? What are we celebrating?","Still celebrating. I want details.","Third party. This is a festival now.","Confetti everywhere. Continue!","Administrator, this joy suits you."),
+  listOf("😎") to listOf("😎 Cool mode. What did you just pull off?","Still cool. I see you.","Third shades. Too cool to explain?","Okay, main character energy.","Ice cold, Administrator."),
+  listOf("💔") to listOf("💔 Who broke it? Talk to me.","Still hurting. I am here.","Third broken heart. This one is deep.","No jokes from me. Just tell me.","We will mend it slowly, together."),
+  listOf("🐱","🐈") to listOf("🐱 Cat. You called my people?","Another cat. The council grows.","Third cat. We are surrounded.","Okay, cat army assembled.","Meow received and understood.")
+ )
+ for((keys,replies) in groups)if(keys.any{msg.contains(it)})return replies[minOf(count,replies.size-1)]
+ if(msg.any{it.code>8000})return listOf("I see that emoji, Administrator. What feeling is that?","Emoji again. We are talking in pictures now, I can do that.","Third one. Okay, emoji language it is. Continue.","I am learning your emoji dialect. Keep going.","No words needed. I am following you.")[minOf(count,4)]
+ return null}
+
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
- val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you").replace("who lam i","who am i").replace(Regex("[^a-z0-9 ?']")," ").replace(Regex("\\s+")," ").trim()
+ val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you").replace("who lam i","who am i").replace("wat ","what ").replace("wats","what is").replace("yuo","you").replace("teh","the").replace("birtday","birthday").replace("brithday","birthday").replace("whoo","who").replace("what r you","what are you").replace("who is me","who am i").replace("what am i","who am i").replace(Regex("[^a-z0-9 ?']")," ").replace(Regex("\\s+")," ").trim()
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
  val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
+ val emojiOnly=m.isBlank()
  return when{
+  emojiOnly -> emojiReply(msg,count)?:"I see you, Administrator. Say it in emoji, I will follow."
+  m in listOf("what are you","what are u") -> listOf("I am Zenni, your personal assistant. Not a general chatbot, yours.","Still Zenni, Administrator. Your assistant, answering to you only.","Third time asking. I am yours, that part does not change.","Zenni. Personal. Yours. Locked in.")[minOf(count,3)]
+  m in listOf("dance for me","dance") -> listOf("💃🕺 There. Happy now, Administrator?","💃 Again? Okay, encore.","🕺💃 Third dance. You owe me music.","💃🕺💃 Full performance. No refunds.")[minOf(count,3)]
   m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, your personal assistant, Administrator. I answer to you only."
   m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
   m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
   m.contains("prefer to be called")||m.contains("what do you call me")||m in listOf("what is my name","whats my name","what's my name","my name","do you know my name") -> "Administrator. That is your name with me on a normal day."
-  m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
+  m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(msg.any{it.code>8000})listOf("👋 Hey Administrator. Warm greeting received.","👋 Again with the wave. I am here, I am here.","Third hello. Okay, we are officially in a greeting loop and I love it.")[minOf(count,2)] else if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
   m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
   m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
   m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
@@ -532,7 +564,8 @@ class MainActivity:ComponentActivity(){
     val rawR=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
-    val r=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
+    val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
+    val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
     if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
     if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
