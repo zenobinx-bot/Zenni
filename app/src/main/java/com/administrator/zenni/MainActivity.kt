@@ -225,14 +225,14 @@ suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extr
   val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
   for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
   if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
-  val body=org.json.JSONObject().put("model",p.model).put("messages",msgs).put("temperature",0.7).put("max_tokens",1024)
+  val body=org.json.JSONObject().put("model",p.model).put("messages",msgs).put("temperature",0.7).put("max_tokens",2048)
   val con=URL(p.url).openConnection() as HttpURLConnection
   con.requestMethod="POST";con.doOutput=true;con.connectTimeout=20000;con.readTimeout=45000
   con.setRequestProperty("Content-Type","application/json");con.setRequestProperty("Authorization","Bearer "+p.key.filter{!it.isWhitespace()})
   con.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
   val code=con.responseCode;val text=(if(code in 200..299)con.inputStream else con.errorStream)?.bufferedReader()?.readText()?:""
   if(code !in 200..299)return@withContext null
-  org.json.JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.ifEmpty{null}
+  org.json.JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.takeIf{it.isNotEmpty()&&it!="null"&&!it.lowercase().contains("missing from the provided material")&&!it.lowercase().contains("no answer can be given")}
  }catch(e:Exception){null}}}
 suspend fun testBrain(url:String,model:String,key:String):String{
  if(key.isBlank())return "Empty"
@@ -271,10 +271,10 @@ fun richText(raw:String):AnnotatedString{
    if(c!='*'&&c!='`')append(c)
    i++}}}
 fun loadKnowledge(ctx:Context):String{return try{val raw=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).getString("items","")?:""
- val clean=raw.split("\n").filter{val l=it.lowercase();l.isNotBlank()&&!l.contains("provided to youtube")&&!l.contains("universal music")&&!l.contains("who are youn")&&!l.contains("q: who are you")}.joinToString("\n")
+ val clean=raw.split("\n").filter{val l=it.lowercase();l.isNotBlank()&&!l.contains("provided to youtube")&&!l.contains("universal music")&&!l.contains("who are youn")&&!l.contains("q: who are you")&&!l.contains("missing from the provided material")&&!l.contains("no answer can be given")&&!l.endsWith("a: null")}.joinToString("\n")
  if(clean!=raw)ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).edit().putString("items",clean).apply()
  clean}catch(e:Exception){""}}
-fun saveKnowledge(ctx:Context,q:String,a:String){try{
+fun saveKnowledge(ctx:Context,q:String,a:String){if(a.isBlank()||a.trim()=="null"||a.lowercase().contains("missing from the provided material")||a.lowercase().contains("no answer can be given"))return;try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
  val entry="Q: "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(1500)
@@ -589,7 +589,7 @@ class MainActivity:ComponentActivity(){
    val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived}
    if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
- var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}
+ var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
