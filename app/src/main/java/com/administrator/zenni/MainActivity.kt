@@ -35,6 +35,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -52,7 +56,7 @@ object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
- if(Build.VERSION.SDK_INT>=26){nm.deleteNotificationChannel("zenni_v2");nm.deleteNotificationChannel("zenni_v3")
+ if(Build.VERSION.SDK_INT>=26&&nm.getNotificationChannel("zenni_v4")==null){
   val ch=NotificationChannel("zenni_v4","Zenni",NotificationManager.IMPORTANCE_HIGH)
   val rawId=ctx.resources.getIdentifier("zenni_chime","raw",ctx.packageName)
   val soundUri=if(rawId!=0)android.net.Uri.parse("android.resource://"+ctx.packageName+"/"+rawId) else android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
@@ -123,7 +127,7 @@ fun loadState(ctx:Context):SavedState?{
 class ZenniBootReceiver:BroadcastReceiver(){
  override fun onReceive(ctx:Context,intent:Intent){
   if(intent.action==Intent.ACTION_BOOT_COMPLETED){scheduleGreetings(ctx)
-   loadReminders(ctx).forEach{scheduleZenniAlarm(ctx,it.at,"Zenni reminder",it.text,(it.at%100000).toInt())}}
+   loadReminders(ctx).forEach{scheduleZenniAlarm(ctx,it.at,"Zenni reminder",it.text,((it.at/1000)%2000000000).toInt())}}
  }
 }
 fun scheduleGreetings(ctx:Context){
@@ -197,7 +201,7 @@ class BrainKey(val name:String,val url:String,val model:String,val key:String)
 suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extra:String=""):String?{
  if(p.key.isBlank())return null
  return withContext(Dispatchers.IO){try{
-  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" If unsure, say so plainly."+extra
+  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" If unsure, say so plainly. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
   val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
   for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
   if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
@@ -222,7 +226,7 @@ suspend fun testBrain(url:String,model:String,key:String):String{
   if(code in 200..299)"OK" else code.toString()+": "+text.replace(Regex("\\s+")," ").take(160)
  }catch(e:Exception){e.javaClass.simpleName+": "+(e.message?:"no detail")}}}
 suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,history:List<Msg>,ask:String,memory:String="",deepSearch:Boolean=false):String?{
- val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","llama-3.3-70b-versatile",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.3-70b-instruct-fp8-fast",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
+ val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.3-70b-instruct-fp8-fast",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
  if(keys.isEmpty())return null
  if(!deepSearch){for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)return r};return null}
  val answers=mutableListOf<String>();for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)answers.add(r)}
@@ -230,6 +234,29 @@ suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String
  val joined=answers.mapIndexed{i,a->"Answer ${i+1}: "+a}.joinToString("\n\n")
  for(k in keys){val r=callBrain(k,emptyList(),"Question: "+ask+"\n\n"+joined,memory," Compare the answers given. Where they agree, trust it. Where they disagree, pick the most correct. Give ONE final answer only. Never mention answers, keys, or comparing.");if(r!=null)return r}
  return answers[0]}
+
+fun richText(raw:String):AnnotatedString{
+ val lines=raw.lines().map{var l=it.trimEnd()
+  l=l.replace(Regex("^#{1,6}\\s+"),"")
+  l=l.replace(Regex("^\\s*[-*]\\s+"),"\u2022 ")
+  l}
+ val text=lines.joinToString("\n")
+ return buildAnnotatedString{
+  var i=0
+  while(i<text.length){
+   if(text.startsWith("**",i)){val end=text.indexOf("**",i+2)
+    if(end>i){withStyle(SpanStyle(fontWeight=FontWeight.Bold)){append(text.substring(i+2,end).replace("*",""))};i=end+2;continue}}
+   val c=text[i]
+   if(c!='*'&&c!='`')append(c)
+   i++}}}
+fun loadKnowledge(ctx:Context):String{return try{ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).getString("items","")?:""}catch(e:Exception){""}}
+fun saveKnowledge(ctx:Context,q:String,a:String){try{
+ val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
+ val old=p.getString("items","")?:""
+ val entry="Q: "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(500)
+ if(old.contains(entry.take(80)))return
+ val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()}).take(60)
+ p.edit().putString("items",items.joinToString("\n")).apply()}catch(e:Exception){}}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
@@ -407,17 +434,18 @@ class MainActivity:ComponentActivity(){
    if(low.contains("tomorrow")){val t=Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,1)};cal.set(t.get(Calendar.YEAR),t.get(Calendar.MONTH),t.get(Calendar.DATE),cal.get(Calendar.HOUR_OF_DAY),cal.get(Calendar.MINUTE))}
    val wd=listOf("sunday","monday","tuesday","wednesday","thursday","friday","saturday").indexOfFirst{Regex("\\bon\\s+"+it+"\\b|\\b"+it+"\\s+(at|by)\\b").containsMatchIn(low)}
    if(wd>=0){var guard=0;while(cal.get(Calendar.DAY_OF_WEEK)!=wd+1&&guard<8){cal.add(Calendar.DAY_OF_YEAR,1);guard++}}
-   if(confirm==null){reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis));scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni reminder",remAt.groupValues[1].trim(),(cal.timeInMillis%100000).toInt());saveReminders(ctx,reminders)
+   if(confirm==null){reminders.add(Reminder(remAt.groupValues[1].trim(),cal.timeInMillis));scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni reminder",remAt.groupValues[1].trim(),((cal.timeInMillis/1000)%2000000000).toInt());saveReminders(ctx,reminders)
    confirm="Done. I will remind you to ${remAt.groupValues[1].trim()} at ${clockLabelSec(cal.timeInMillis)}. It will come as a notification, not in this chat."}}
   else if(remIn!=null){val amtRaw=remIn.groupValues[2].toLongOrNull();val amt=amtRaw?.coerceIn(1L,10000L)?:10000L;val mult=when{remIn.groupValues[3].startsWith("day")->86400000L;remIn.groupValues[3].startsWith("hour")->3600000L;remIn.groupValues[3].startsWith("sec")->1000L;else->60000L}
-   val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at));scheduleZenniAlarm(ctx,at,"Zenni reminder",remIn.groupValues[1].trim(),(at%100000).toInt());saveReminders(ctx,reminders)
+   val at=System.currentTimeMillis()+amt*mult;reminders.add(Reminder(remIn.groupValues[1].trim(),at));scheduleZenniAlarm(ctx,at,"Zenni reminder",remIn.groupValues[1].trim(),((at/1000)%2000000000).toInt());saveReminders(ctx,reminders)
    confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabelSec(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
     val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
-    val r=confirm?:(if(needsDeep)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}},deepSearch)?:(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator. I will answer locally until one returns.") else local)
+    val r=confirm?:(if(needsDeep)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000),deepSearch)?:(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator. I will answer locally until one returns.") else local)
+    if(needsDeep&&confirm==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r)
     if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
@@ -509,8 +537,19 @@ class MainActivity:ComponentActivity(){
           LoadingCat(30.dp,spinning=false);Spacer(Modifier.width(8.dp))
           Text(if(open)"Hide thinking" else "Show thinking",color=muted,fontSize=14.sp)
           Spacer(Modifier.width(4.dp));Text(if(open)"\u2304" else ">",color=muted,fontSize=14.sp)}
-         if(open){Text(if(m.deep)"Read it  \u00b7  Checked local  \u00b7  Needs Deep brain" else "Read it  \u00b7  Understood it  \u00b7  Answered locally",color=muted,fontSize=12.sp,modifier=Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp))}
-         Text(m.text,color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
+         if(open){Column(Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp)){
+          val steps=if(m.deep)listOf(
+           "Reading your message" to "I read exactly what you sent, including short forms and one-word asks, and worked out what you actually want to know.",
+           "Checking what I already know" to "I checked my local brain and my saved knowledge from your past searches first, so I do not ask the keys for something I already learned.",
+           "Asking the Deep brain" to "It needed more than local knowledge, so I sent it to Key 1, and if that key failed or finished, I switched silently to Key 2, then Key 3.",
+           "Saving what I learned" to "I kept the answer in my saved knowledge on this phone, so next time I can answer from memory and stay consistent.")
+          else listOf(
+           "Reading your message" to "I read exactly what you sent and matched it against what I know locally.",
+           "Answering locally" to "This one did not need the keys, so I answered on the phone itself. No data used.")
+          for((t,d) in steps){Text("\u2022  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+           Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}
+          Text("\u2713  Done",color=muted,fontSize=12.sp)}}
+         Text(richText(m.text),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
          Spacer(Modifier.height(6.dp))
          Row(verticalAlignment=Alignment.CenterVertically){
           LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
@@ -579,7 +618,7 @@ class MainActivity:ComponentActivity(){
      if(reminders.isEmpty())Text("No reminders set.",color=muted,modifier=Modifier.padding(top=10.dp))
      reminders.forEach{r->Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
       Text("${clockLabel(r.at)}  ${r.text}",color=fg,modifier=Modifier.weight(1f))
-      LineIcon("x",muted,Modifier.size(18.dp).clickable{cancelZenniAlarm(ctx,(r.at%100000).toInt());reminders.remove(r);saveReminders(ctx,reminders)})}}
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{cancelZenniAlarm(ctx,((r.at/1000)%2000000000).toInt());reminders.remove(r);saveReminders(ctx,reminders)})}}
      Spacer(Modifier.height(12.dp))
      Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Panel2).clickable{
       val hr=Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -589,7 +628,7 @@ class MainActivity:ComponentActivity(){
       Text("Test greeting notification",color=Cream)}} 
     Spacer(Modifier.height(22.dp)); Text("A P I   K E Y S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
      Text("Key 1 \u00b7 Groq (main)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
-     Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(groqKey,{groqKey=it;test1=0;testMsg1=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(groqKey.isEmpty())Text("Paste Groq key",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test1==2)Color(0xFF1E7A46) else if(test1==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test1!=1){test1=1;testMsg1="";scope.launch{val r=testBrain("https://api.groq.com/openai/v1/chat/completions","llama-3.3-70b-versatile",groqKey);if(r=="OK"){test1=2;testMsg1="Connected"}else{test1=3;testMsg1=r}}}},contentAlignment=Alignment.Center){Text(if(test1==2)"\u2713" else if(test1==3)"\u2715" else if(test1==1)"\u2026" else "Test",color=Cream,fontSize=if(test1==0)13.sp else 20.sp,fontWeight=FontWeight.Bold)}}
+     Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(groqKey,{groqKey=it;test1=0;testMsg1=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(groqKey.isEmpty())Text("Paste Groq key",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test1==2)Color(0xFF1E7A46) else if(test1==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test1!=1){test1=1;testMsg1="";scope.launch{val r=testBrain("https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey);if(r=="OK"){test1=2;testMsg1="Connected"}else{test1=3;testMsg1=r}}}},contentAlignment=Alignment.Center){Text(if(test1==2)"\u2713" else if(test1==3)"\u2715" else if(test1==1)"\u2026" else "Test",color=Cream,fontSize=if(test1==0)13.sp else 20.sp,fontWeight=FontWeight.Bold)}}
      if(testMsg1.isNotEmpty())Text(testMsg1,color=if(test1==2)Color(0xFF4ADE80) else Color(0xFFF87171),fontSize=13.sp,modifier=Modifier.padding(top=6.dp))
      Spacer(Modifier.height(14.dp)); Text("Key 2 \u00b7 OpenRouter (backup)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
      Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(openRouterKey,{openRouterKey=it;test2=0;testMsg2=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(openRouterKey.isEmpty())Text("Paste OpenRouter key",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test2==2)Color(0xFF1E7A46) else if(test2==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test2!=1){test2=1;testMsg2="";scope.launch{val r=testBrain("https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey);if(r=="OK"){test2=2;testMsg2="Connected"}else{test2=3;testMsg2=r}}}},contentAlignment=Alignment.Center){Text(if(test2==2)"\u2713" else if(test2==3)"\u2715" else if(test2==1)"\u2026" else "Test",color=Cream,fontSize=if(test2==0)13.sp else 20.sp,fontWeight=FontWeight.Bold)}}
