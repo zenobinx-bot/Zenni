@@ -252,7 +252,10 @@ fun richText(raw:String):AnnotatedString{
    val c=text[i]
    if(c!='*'&&c!='`')append(c)
    i++}}}
-fun loadKnowledge(ctx:Context):String{return try{ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).getString("items","")?:""}catch(e:Exception){""}}
+fun loadKnowledge(ctx:Context):String{return try{val raw=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).getString("items","")?:""
+ val clean=raw.split("\n").filter{val l=it.lowercase();l.isNotBlank()&&!l.contains("provided to youtube")&&!l.contains("universal music")&&!l.contains("who are youn")&&!l.contains("q: who are you")}.joinToString("\n")
+ if(clean!=raw)ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).edit().putString("items",clean).apply()
+ clean}catch(e:Exception){""}}
 fun saveKnowledge(ctx:Context,q:String,a:String){try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
@@ -284,7 +287,7 @@ suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
  out.toString().take(4000)}}
 fun recallKnowledge(ctx:Context,q:String):String?{
  val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
- val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day")
+ val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","age","debut","song","first")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
  if(words.isEmpty())return null
  var best:String?=null;var bestScore=0
@@ -293,7 +296,7 @@ fun recallKnowledge(ctx:Context,q:String):String?{
   val score=words.count{w->low.contains(w)}
   if(score>bestScore){bestScore=score;best=it}}
  val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
- if(best!=null&&(bestScore>=words.size||(asksMemory&&bestScore>=1))){
+ if(best!=null&&(bestScore>=minOf(words.size,2)||(asksMemory&&bestScore>=1))){
   val a=best.substringAfter(" A: ","");if(a.isNotBlank()){
    val low=q.lowercase()
    val keys=when{low.contains("born")||low.contains("birth")||low.contains("age")->listOf("born","birth")
@@ -308,11 +311,11 @@ fun recallKnowledge(ctx:Context,q:String):String?{
  return null}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
- val m=msg.lowercase().trim().trim('.','!','?')
+ val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you")
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
  val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
  return when{
-  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> "I am Zenni, your personal assistant, Administrator. I answer to you only."
+  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, your personal assistant, Administrator. I answer to you only."
   m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
   m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
   m.contains("prefer to be called")||m.contains("what do you call me") -> "Administrator. That is your name with me on a normal day."
@@ -511,7 +514,9 @@ class MainActivity:ComponentActivity(){
     val lowT=t.lowercase()
     val isCreate=listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
     val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
-    val recalled=if(confirm==null&&!isCreate)recallKnowledge(ctx,t) else null
+    val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
+    val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
+    val recalled=if(confirm==null&&!isCreate&&needsDeep)recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
@@ -522,13 +527,13 @@ class MainActivity:ComponentActivity(){
     val brain=if(needsDeep&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
-    val cleanWeb=web.lines().firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
+    val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
     val rawR=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
     val r=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
-    if(needsDeep&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r+" "+web);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
-    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=(brain!=null||web.isNotBlank())&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
+    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
