@@ -89,6 +89,33 @@ fun loadReminders(ctx:Context):List<Reminder>{
  val raw=ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).getString("reminders","")?:""
  return raw.lines().mapNotNull{val p=it.split("|",limit=2);if(p.size==2)p[0].toLongOrNull()?.let{a->Reminder(p[1],a)}else null}.filter{it.at>System.currentTimeMillis()}
 }
+class SavedState(val chats:List<Chat>,val currentId:Int,val nextId:Int,val dark:Boolean,val textSize:Float,val apiKey:String,val lineSeed:Int)
+fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean,textSize:Float,apiKey:String,lineSeed:Int){
+ try{
+  val arr=org.json.JSONArray()
+  for(c in chats){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
+   val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);ms.put(mo)}
+   o.put("msgs",ms);arr.put(o)}
+  val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("apiKey",apiKey);root.put("lineSeed",lineSeed)
+  ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putString("state_v1",root.toString()).apply()
+ }catch(e:Exception){}
+}
+fun loadState(ctx:Context):SavedState?{
+ try{
+  val raw=ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).getString("state_v1","")?:""
+  if(raw.isEmpty())return null
+  val root=org.json.JSONObject(raw);val arr=root.optJSONArray("chats")?:return null
+  val list=mutableListOf<Chat>()
+  for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   val c=Chat(o.optInt("id",i+1),o.optString("title","New chat"),o.optInt("line",0),o.optLong("createdAt",System.currentTimeMillis()))
+   c.pinned=o.optBoolean("pinned",false);c.archived=o.optBoolean("archived",false)
+   val ms=o.optJSONArray("msgs");if(ms!=null)for(j in 0 until ms.length()){val mo=ms.optJSONObject(j)?:continue
+    c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false)))}
+   list.add(c)}
+  if(list.isEmpty())return null
+  return SavedState(list,root.optInt("currentId",list[0].id),root.optInt("nextId",(list.maxOf{it.id}+1)),root.optBoolean("dark",true),root.optDouble("textSize",16.0).toFloat(),root.optString("apiKey",""),root.optInt("lineSeed",0))
+ }catch(e:Exception){return null}
+}
 class ZenniBootReceiver:BroadcastReceiver(){
  override fun onReceive(ctx:Context,intent:Intent){
   if(intent.action==Intent.ACTION_BOOT_COMPLETED){scheduleGreetings(ctx)
@@ -150,8 +177,7 @@ val Lines=listOf(
  "The universe is an unfinished conversation.",
  "A new thought is a new territory.",
  "Perhaps today has a hidden chapter.")
-class Chat(val id:Int,title0:String,val line:Int=0){
- val createdAt=System.currentTimeMillis()
+class Chat(val id:Int,title0:String,val line:Int=0,val createdAt:Long=System.currentTimeMillis()){
  var title by mutableStateOf(title0)
  val msgs:MutableList<Msg> = mutableStateListOf()
  var pinned by mutableStateOf(false)
@@ -262,19 +288,21 @@ class MainActivity:ComponentActivity(){
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun App(){
- var dark by remember{mutableStateOf(true)}
+ val ctxInit=LocalContext.current
+ val saved=remember{loadState(ctxInit)}
+ var dark by remember{mutableStateOf(saved?.dark?:true)}
  val bg=if(dark)Bg else LightBg; val panel=if(dark)Panel else LightPanel
  val fg=if(dark)Cream else Color(0xFF221243)
  val muted=if(dark)Muted else Color(0xFF5B4A8A)
  val accent=if(dark)Gold else Color(0xFF6D28D9)
- var lineSeed by remember{mutableStateOf((System.currentTimeMillis()%Lines.size).toInt())}
- val chats=remember{mutableStateListOf(Chat(1,"New chat",lineSeed))}
- var currentId by remember{mutableStateOf(1)}; var nextId by remember{mutableStateOf(2)}
+ var lineSeed by remember{mutableStateOf(saved?.lineSeed?:((System.currentTimeMillis()%Lines.size).toInt()))}
+ val chats=remember{mutableStateListOf<Chat>().apply{if(saved!=null)addAll(saved.chats) else add(Chat(1,"New chat",lineSeed))}}
+ var currentId by remember{mutableStateOf(saved?.currentId?:1)}; var nextId by remember{mutableStateOf(saved?.nextId?:2)}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var apiKey by remember{mutableStateOf("")}
- var textSize by remember{mutableStateOf(16f)}
+ var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var apiKey by remember{mutableStateOf(saved?.apiKey?:"")}
+ var textSize by remember{mutableStateOf(saved?.textSize?:16f)}
  val ctx0=LocalContext.current
   val reminders=remember{mutableStateListOf<Reminder>().apply{addAll(loadReminders(ctx0))}}
  var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
@@ -283,6 +311,11 @@ class MainActivity:ComponentActivity(){
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
  val listState=rememberLazyListState(); val ctx=LocalContext.current
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
+ LaunchedEffect(Unit){snapshotFlow{
+   val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(apiKey).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
+   for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
+    for(m in c.msgs)sb.append('~').append(m.user).append(m.text.length).append(m.text.hashCode())}
+   sb.toString()}.collect{saveState(ctx,chats,currentId,nextId,dark,textSize,apiKey,lineSeed)}}
  LaunchedEffect(Unit){while(true){
   nowMs=System.currentTimeMillis()
    if(reminders.removeAll{it.at<=nowMs})saveReminders(ctx,reminders)
