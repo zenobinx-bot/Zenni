@@ -44,7 +44,7 @@ import kotlin.math.*
 
 data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
 data class Reminder(val text:String,val at:Long)
-object ZenniState{var foreground=false}
+object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -93,7 +93,7 @@ class SavedState(val chats:List<Chat>,val currentId:Int,val nextId:Int,val dark:
 fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean,textSize:Float,apiKey:String,lineSeed:Int){
  try{
   val arr=org.json.JSONArray()
-  for(c in chats){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
+  for(c in chats.filter{it.msgs.isNotEmpty()}){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
    val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);ms.put(mo)}
    o.put("msgs",ms);arr.put(o)}
   val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("apiKey",apiKey);root.put("lineSeed",lineSeed)
@@ -278,8 +278,8 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
 }
 
 class MainActivity:ComponentActivity(){
- override fun onResume(){super.onResume();ZenniState.foreground=true;(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancelAll()}
- override fun onPause(){ZenniState.foreground=false;super.onPause()}
+ override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
+ override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
  override fun onCreate(b:Bundle?){super.onCreate(b)
   if(Build.VERSION.SDK_INT>=33)try{requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),7)}catch(e:Exception){}
   scheduleGreetings(this)
@@ -298,6 +298,13 @@ class MainActivity:ComponentActivity(){
  var lineSeed by remember{mutableStateOf(saved?.lineSeed?:((System.currentTimeMillis()%Lines.size).toInt()))}
  val chats=remember{mutableStateListOf<Chat>().apply{if(saved!=null)addAll(saved.chats) else add(Chat(1,"New chat",lineSeed))}}
  var currentId by remember{mutableStateOf(saved?.currentId?:1)}; var nextId by remember{mutableStateOf(saved?.nextId?:2)}
+ val autoNewDone=remember{mutableStateOf(false)}
+ if(!autoNewDone.value){autoNewDone.value=true
+  val lastExit=ctxInit.getSharedPreferences("zenni",Context.MODE_PRIVATE).getLong("lastExit",0L)
+  val cur=chats.firstOrNull{it.id==currentId}
+  if(lastExit>0L&&System.currentTimeMillis()-lastExit>=120000L&&cur!=null&&cur.msgs.isNotEmpty()){
+   val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived}
+   if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
@@ -318,12 +325,15 @@ class MainActivity:ComponentActivity(){
    sb.toString()}.collect{saveState(ctx,chats,currentId,nextId,dark,textSize,apiKey,lineSeed)}}
  LaunchedEffect(Unit){while(true){
   nowMs=System.currentTimeMillis()
+   if(ZenniState.pausedAt>0L&&ZenniState.resumedAt>ZenniState.pausedAt&&ZenniState.resumedAt-ZenniState.pausedAt>=120000L){
+    ZenniState.pausedAt=0L;val cur=chats.firstOrNull{it.id==currentId}
+    if(cur!=null&&cur.msgs.isNotEmpty()){val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived};if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
    if(reminders.removeAll{it.at<=nowMs})saveReminders(ctx,reminders)
   delay(1000)}}
  LaunchedEffect(chat.msgs.size,pending){
   if(chat.msgs.isNotEmpty()){delay(80);listState.scrollToItem(chat.msgs.lastIndex,100000)}}
  LaunchedEffect(currentId){if(editingIndex!=null)input="";editingIndex=null;bubbleMenu=null}
- fun newChat(close:Boolean=true){lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id;if(close)scope.launch{drawer.close()}}
+ fun newChat(close:Boolean=true){val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived};if(empty!=null){currentId=empty.id}else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id};if(close)scope.launch{drawer.close()}}
  fun deleteChat(c:Chat){val wasCurrent=currentId==c.id;chats.remove(c);editingIndex=null;bubbleMenu=null
   if(chats.none{!it.archived})newChat(false)
   else if(wasCurrent)currentId=chats.first{!it.archived}.id}
@@ -543,7 +553,7 @@ class MainActivity:ComponentActivity(){
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment=Alignment.CenterVertically){LoadingCat(52.dp);Spacer(Modifier.width(12.dp));Text("L O A D I N G",color=muted,fontSize=12.sp)}
     Spacer(Modifier.height(16.dp))
-    Text("Chats saving permanently is the next layer. The API key above is not saved yet.",color=muted,lineHeight=22.sp)
+    Text("Chats, settings and the API key above are saved on this phone.",color=muted,lineHeight=22.sp)
     Spacer(Modifier.height(28.dp))
    }
   }
@@ -569,7 +579,7 @@ class MainActivity:ComponentActivity(){
     Text(c.title,color=Cream,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(6.dp))
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF54388F)).clickable{menu=false;rename=true}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("edit",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
+     LineIcon("newchat",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{c.pinned=!c.pinned;menu=false}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon(if(c.pinned)"unpin" else "pin",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{menu=false;c.archived=!c.archived;if(c.archived)onArchive()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
