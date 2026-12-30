@@ -337,6 +337,62 @@ object ZenniVoice{
  fun stop(){tts?.stop()}
 }
 
+
+class IntentRead(val parts:String,val chosen:String,val target:String,val runner:String,val why:String)
+
+fun isKnownWord(w:String):Boolean{
+ val known=setOf("hi","hello","hey","bye","goodbye","yo","yes","no","ok","okay","again","thanks","thank","please","sorry","zenni","administrator","night","morning","afternoon","evening","wow","lol","haha","hahaha","lmao","omg","hmm","uh","um","ah","oh","eh","yay","oops","wait","stop","come","go","dance","sing","open","close","camera","phone","call","text","play","pause","next","back","home","love","hate","good","bad","fine","tired","hungry","happy","sad","angry","bored","sick","hot","cold","ready","done","sure","maybe","really","seriously","exactly","true","false","right","wrong","same","different","now","later","today","tomorrow","yesterday","here","there","where","when","why","how","what","who","which","this","that","it","you","me","we","they","food","water","money","work","school","house","car","music","movie","game","book","story","code","app","name","time","day","man","woman","boy","girl","friend","mother","father","brother","sister","gym","cat","dog","sun","moon","rain","fire","king","queen","god","help","look","see","hear","talk","speak","listen","read","write","eat","sleep","wake","run","walk","sit","stand","smile","laugh","cry","think","know","want","need","like","feel","remember","forget","search","find","make","create","fix","send","show","tell","ask","answer","question","meaning","define","word","english","nigeria","abuja","lagos")
+ return w in known||w.length<4
+}
+fun breakdownIntent(raw:String):IntentRead{
+ val t=raw.lowercase().trim().trim('.','!','?')
+ val words=t.split(Regex("[^a-z0-9']+")).filter{it.isNotBlank()}
+ val segments=raw.split(Regex("[,;]|\\band then\\b|\\bthen\\b",RegexOption.IGNORE_CASE)).map{it.trim()}.filter{it.isNotBlank()}
+ val signals=mutableListOf<String>()
+ val scores=mutableMapOf<String,Int>()
+ fun add(k:String,v:Int,why:String){scores[k]=(scores[k]?:0)+v;signals.add(why)}
+ var target=""
+ val meanMatch=Regex("(?:what does|what do) ([a-z][a-z'-]*) mean|meaning of ([a-z][a-z'-]*)|define ([a-z][a-z'-]*)|definition of ([a-z][a-z'-]*)").find(t)
+ if(meanMatch!=null){target=meanMatch.groupValues.drop(1).firstOrNull{it.isNotBlank()}?:"";add("dictionary",90,"asks for a meaning")}
+ if(words.size==1&&words[0].all{it.isLetter()}&&!isKnownWord(words[0])){target=words[0];add("dictionary",70,"single uncommon word with no other signal, most likely wants its meaning")}
+ if(words.size==1&&isKnownWord(words[0]))add("conversation",75,"single known word, treated as talk or a command, not a dictionary lookup")
+ if(t.contains("remind me"))add("reminder",90,"contains remind me")
+ if(words.firstOrNull() in listOf("hi","hello","hey","bye","goodbye","morning","night")||t.startsWith("good "))add("greeting or farewell",80,"starts like entering or leaving talk")
+ if(t in listOf("again","say that again","repeat that"))add("repeat",90,"asks to repeat")
+ if(t.contains("who are you")||t.contains("who am i")||t.contains("your name"))add("identity",85,"asks who someone is")
+ if(listOf("write","create","make","code","story","poem","translate","summarize","summarise").any{t.contains(it)})add("create",60,"asks to make something")
+ if(words.firstOrNull() in listOf("who","what","when","where","why","how","which"))add("question",55,"starts with a question word")
+ if(t.contains("search")||t.contains("look up")||t.contains("latest"))add("search",65,"asks to look something up")
+ if(scores.isEmpty())add("conversation",40,"no strong signal, treated as normal talk")
+ val ranked=scores.entries.sortedByDescending{it.value}
+ val chosen=ranked[0].key; val runner=ranked.getOrNull(1)?.key?:"nothing else close"
+ val parts="Parts: "+segments.joinToString(" | "){it.take(50)}+". Signals: "+signals.joinToString("; ")+"."
+ return IntentRead(parts,chosen,target,runner,"chose "+chosen+" ("+ranked[0].value+") over "+runner+(ranked.getOrNull(1)?.let{" ("+it.value+")"}?:""))
+}
+suspend fun dictionaryLookup(ctx:Context,word:String):String{return withContext(Dispatchers.IO){
+ val w=word.lowercase().trim()
+ val prefs=ctx.getSharedPreferences("zenni_dictionary",Context.MODE_PRIVATE)
+ prefs.getString(w,null)?.let{return@withContext it+"\n\nFrom my saved dictionary. No data used."}
+ val json=fetchUrl("https://api.dictionaryapi.dev/api/v2/entries/en/"+java.net.URLEncoder.encode(w,"UTF-8"))
+ if(json.isBlank())return@withContext "I do not have \""+w+"\" saved yet, and my dictionary source did not answer. Data may be off. Ask me again when data is on and I will save it for offline."
+ try{
+  val arr=org.json.JSONArray(json); val first=arr.optJSONObject(0)?:return@withContext "I could not find \""+w+"\" in my dictionary, Administrator. Check the spelling and ask again."
+  val phon=first.optString("phonetic")
+  val out=StringBuilder(); out.append(w.replaceFirstChar{it.uppercase()})
+  if(phon.isNotBlank())out.append("  ").append(phon)
+  val meanings=first.optJSONArray("meanings")
+  if(meanings!=null)for(i in 0 until minOf(3,meanings.length())){
+   val m=meanings.optJSONObject(i)?:continue
+   val defs=m.optJSONArray("definitions"); val d=defs?.optJSONObject(0)?:continue
+   out.append("\n\n").append(m.optString("partOfSpeech")).append(": ").append(d.optString("definition"))
+   val ex=d.optString("example"); if(ex.isNotBlank())out.append("\nExample: ").append(ex)
+  }
+  val result=out.toString().trim()
+  if(result.length>w.length)prefs.edit().putString(w,result).apply()
+  result
+ }catch(e:Exception){"I could not find \""+w+"\" in my dictionary, Administrator. Check the spelling and ask again."}
+}}
+
 fun emojiReply(msg:String,count:Int):String?{
  val groups=listOf(
   listOf("😂","🤣") to listOf("😂 Okay that one got you. What is so funny, Administrator?","Still laughing? Now I need the story.","Third time. Whatever it is, it is winning. Share it.","You are gone. I will wait here laughing with you 😂","At this point we are just laughing at each other. I accept."),
@@ -389,6 +445,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
   m=="end" -> "Ended. I remember that one, it was just now. Want a different angle on it?"
   pastedWords>0 -> "Got your pasted text ($pastedWords words) \u2014 I've kept it separate from the chat so it doesn't swamp the conversation. What do you want me to do with it: summarize it, explain it, or pull out the key points?"
+  !m.contains(" ")&&isKnownWord(m.lowercase().trim().trim('.','!','?')) -> listOf("I hear you, Administrator.","Okay, I am with you.","Noted. Say more.","Mm, go on.","I caught that. What next?")[(msg.length+count)%5]
   !m.contains(" ") -> "$msg\n\nDictionary brain connects in the next layer. I will not fake a meaning before it is loaded."
   else -> "That needs my Deep brain. In the real app I'd use the API for this, then save the answer to answer locally next time."
  }
@@ -604,10 +661,12 @@ class MainActivity:ComponentActivity(){
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
     val local=profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
-     val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
+     val needsDeep=read.chosen!="dictionary"&&(deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
     val steps=mutableListOf<String>()
     steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
+    steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
     val lowT=t.lowercase()
     val isCreate=listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
     val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
@@ -622,11 +681,13 @@ class MainActivity:ComponentActivity(){
     if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
     else if(needsDeep&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
     BrainLog.steps=mutableListOf()
+    val dictAnswer=if(read.chosen=="dictionary"&&read.target.isNotBlank())dictionaryLookup(ctx,read.target) else null
+    if(dictAnswer!=null)steps.add("Dictionary|Looked up \""+read.target+"\" in my dictionary and saved it, so next time is offline.")
     val brain=if(needsDeep&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
-    val rawR=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
+    val rawR=confirm?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
