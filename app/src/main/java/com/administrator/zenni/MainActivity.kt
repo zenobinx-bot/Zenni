@@ -287,7 +287,7 @@ suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
  out.toString().take(4000)}}
 fun recallKnowledge(ctx:Context,q:String):String?{
  val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
- val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","age","debut","song","first")
+ val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","birthday","age","debut","song","first")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
  if(words.isEmpty())return null
  var best:String?=null;var bestScore=0
@@ -311,14 +311,14 @@ fun recallKnowledge(ctx:Context,q:String):String?{
  return null}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
- val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you")
+ val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you").replace("who lam i","who am i").replace(Regex("[^a-z0-9 ?']")," ").replace(Regex("\\s+")," ").trim()
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
  val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
  return when{
   m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, your personal assistant, Administrator. I answer to you only."
   m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
   m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
-  m.contains("prefer to be called")||m.contains("what do you call me") -> "Administrator. That is your name with me on a normal day."
+  m.contains("prefer to be called")||m.contains("what do you call me")||m in listOf("what is my name","whats my name","what's my name","my name","do you know my name") -> "Administrator. That is your name with me on a normal day."
   m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
   m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
   m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
@@ -520,7 +520,8 @@ class MainActivity:ComponentActivity(){
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
-    val web=if(needsDeep&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
+    val web0=if(needsDeep&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
+    val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj) else web0} else web0
     if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
     else if(needsDeep&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
     BrainLog.steps=mutableListOf()
