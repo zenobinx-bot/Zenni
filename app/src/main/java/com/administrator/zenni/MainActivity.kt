@@ -50,8 +50,9 @@ import java.net.HttpURLConnection
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
-data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false)
+data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false,val steps:String="")
 data class Reminder(val text:String,val at:Long)
+object BrainLog{var steps=mutableListOf<String>()}
 object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
@@ -102,7 +103,7 @@ fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean
  try{
   val arr=org.json.JSONArray()
   for(c in chats.filter{it.msgs.isNotEmpty()}){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
-   val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);ms.put(mo)}
+   val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);mo.put("steps",m.steps);ms.put(mo)}
    o.put("msgs",ms);arr.put(o)}
   val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("groqKey",groqKey);root.put("openRouterKey",openRouterKey);root.put("cloudflareToken",cloudflareToken);root.put("cloudflareAccount",cloudflareAccount);root.put("lineSeed",lineSeed)
   ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putString("state_v1",root.toString()).apply()
@@ -118,7 +119,7 @@ fun loadState(ctx:Context):SavedState?{
    val c=Chat(o.optInt("id",i+1),o.optString("title","New chat"),o.optInt("line",0),o.optLong("createdAt",System.currentTimeMillis()))
    c.pinned=o.optBoolean("pinned",false);c.archived=o.optBoolean("archived",false)
    val ms=o.optJSONArray("msgs");if(ms!=null)for(j in 0 until ms.length()){val mo=ms.optJSONObject(j)?:continue
-    c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false)))}
+    c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false),mo.optString("steps","")))}
    list.add(c)}
   if(list.isEmpty())return null
   return SavedState(list,root.optInt("currentId",list[0].id),root.optInt("nextId",(list.maxOf{it.id}+1)),root.optBoolean("dark",true),root.optDouble("textSize",16.0).toFloat(),root.optString("groqKey",""),root.optString("openRouterKey",""),root.optString("cloudflareToken",""),root.optString("cloudflareAccount",""),root.optInt("lineSeed",0))
@@ -228,8 +229,8 @@ suspend fun testBrain(url:String,model:String,key:String):String{
 suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,history:List<Msg>,ask:String,memory:String="",deepSearch:Boolean=false):String?{
  val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.3-70b-instruct-fp8-fast",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
  if(keys.isEmpty())return null
- if(!deepSearch){for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)return r};return null}
- val answers=mutableListOf<String>();for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)answers.add(r)}
+ if(!deepSearch){for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent your question to "+k.name+" ("+k.model+").");val r=callBrain(k,history,ask,memory);if(r!=null){BrainLog.steps.add(k.name+" answered|"+k.name+" replied, so I used that answer and stopped. No need to waste the other keys.");return r};BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer, so I moved to the next key silently.")};return null}
+ val answers=mutableListOf<String>();for(k in keys){BrainLog.steps.add("Asking "+k.name+"|Deep search: I asked "+k.name+" separately so I can compare.");val r=callBrain(k,history,ask,memory);if(r!=null){answers.add(r);BrainLog.steps.add(k.name+" answered|Got an answer from "+k.name+" to compare.")}else BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer in this deep search.")}
  if(answers.isEmpty())return null;if(answers.size==1)return answers[0]
  val joined=answers.mapIndexed{i,a->"Answer ${i+1}: "+a}.joinToString("\n\n")
  for(k in keys){val r=callBrain(k,emptyList(),"Question: "+ask+"\n\n"+joined,memory," Compare the answers given. Where they agree, trust it. Where they disagree, pick the most correct. Give ONE final answer only. Never mention answers, keys, or comparing.");if(r!=null)return r}
@@ -253,9 +254,9 @@ fun loadKnowledge(ctx:Context):String{return try{ctx.getSharedPreferences("zenni
 fun saveKnowledge(ctx:Context,q:String,a:String){try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
- val entry="Q: "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(500)
+ val entry="Q: "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(1500)
  if(old.contains(entry.take(80)))return
- val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()}).take(60)
+ val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()}).take(80)
  p.edit().putString("items",items.joinToString("\n")).apply()}catch(e:Exception){}}
 
 fun stripHtml(h:String):String{return h.replace(Regex("(?is)<script.*?</script>")," ").replace(Regex("(?is)<style.*?</style>")," ")
@@ -289,7 +290,17 @@ fun recallKnowledge(ctx:Context,q:String):String?{
   if(score>bestScore){bestScore=score;best=it}}
  val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
  if(best!=null&&(bestScore>=words.size||(asksMemory&&bestScore>=1))){
-  val a=best.substringAfter(" A: ","");if(a.isNotBlank())return a}
+  val a=best.substringAfter(" A: ","");if(a.isNotBlank()){
+   val low=q.lowercase()
+   val keys=when{low.contains("born")||low.contains("birth")||low.contains("age")->listOf("born","birth")
+    low.contains("first")||low.contains("debut")->listOf("debut","first")
+    low.contains("where")->listOf("born in","from","in ")
+    low.contains("song")->listOf("song","debut","single")
+    else->emptyList()}
+   if(keys.isNotEmpty()){val sentences=a.split(Regex("(?<=[.!?])\\s+"))
+    val hit=sentences.firstOrNull{sen->keys.any{k->sen.lowercase().contains(k)}}
+    if(hit!=null)return hit.trim().take(300)}
+   return a.take(400)}}
  return null}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
@@ -411,10 +422,12 @@ class MainActivity:ComponentActivity(){
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var groqKey by remember{mutableStateOf(saved?.groqKey?:"")}; var openRouterKey by remember{mutableStateOf(saved?.openRouterKey?:"")}; var cloudflareToken by remember{mutableStateOf(saved?.cloudflareToken?:"")}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
+ var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}
+ var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}
   var textSize by remember{mutableStateOf(saved?.textSize?:16f)}
  val ctx0=LocalContext.current
+ LaunchedEffect(groqKey,openRouterKey,cloudflareToken,cloudflareAccount){if(groqKey.isNotBlank()||openRouterKey.isNotBlank()||cloudflareToken.isNotBlank())keyPrefs.edit().putString("groq",groqKey).putString("openrouter",openRouterKey).putString("cloudflare",cloudflareToken).putString("account",cloudflareAccount).apply()}
   val reminders=remember{mutableStateListOf<Reminder>().apply{addAll(loadReminders(ctx0))}}
  var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
  var greetedHour by remember{mutableStateOf(-1)}
@@ -478,14 +491,28 @@ class MainActivity:ComponentActivity(){
     val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
-    val recalled=if(confirm==null)recallKnowledge(ctx,t) else null
-    val web=if(needsDeep&&confirm==null&&recalled==null)webSearch(t) else ""
+    val steps=mutableListOf<String>()
+    steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
+    val lowT=t.lowercase()
+    val isCreate=listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
+    val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
+    val recalled=if(confirm==null&&!isCreate)recallKnowledge(ctx,t) else null
+    if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
+    else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
+    if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
+    val web=if(needsDeep&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
+    if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
+    else if(needsDeep&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
+    BrainLog.steps=mutableListOf()
     val brain=if(needsDeep&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
-    val r=confirm?:recalled?:brain?:(if(web.isNotBlank())"From my own web search:\n"+web.lines().take(4).joinToString("\n"){"\u2022 "+it}
+    steps.addAll(BrainLog.steps)
+    if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
+    val cleanWeb=web.lines().firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
+    val r=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
-    if(needsDeep&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r)
-    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    if(needsDeep&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r+" "+web);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
+    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
@@ -577,7 +604,7 @@ class MainActivity:ComponentActivity(){
           Text(if(open)"Hide thinking" else "Show thinking",color=muted,fontSize=14.sp)
           Spacer(Modifier.width(4.dp));Text(if(open)"\u2304" else ">",color=muted,fontSize=14.sp)}
          if(open){Column(Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp)){
-          val steps=if(m.deep)listOf(
+          val steps=if(m.steps.isNotBlank())m.steps.lines().map{it.substringBefore("|") to it.substringAfter("|","")} else if(m.deep)listOf(
            "Reading your message" to "I read exactly what you sent, including short forms and one-word asks, and worked out what you actually want to know.",
            "Checking what I already know" to "I checked my local brain and my saved knowledge from your past searches first, so I do not ask the keys for something I already learned.",
            "Asking the Deep brain" to "It needed more than local knowledge, so I sent it to Key 1, and if that key failed or finished, I switched silently to Key 2, then Key 3.",
