@@ -55,6 +55,17 @@ import java.net.URL
 import java.net.HttpURLConnection
 import kotlinx.coroutines.launch
 import kotlin.math.*
+import android.net.Uri
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+
 
 data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false,val steps:String="")
 data class Reminder(val text:String,val at:Long)
@@ -393,6 +404,29 @@ suspend fun dictionaryLookup(ctx:Context,word:String):String{return withContext(
  }catch(e:Exception){"I could not find \""+w+"\" in my dictionary, Administrator. Check the spelling and ask again."}
 }}
 
+
+suspend fun ocrImageMap(ctx:Context,uri:Uri):String{
+ return try{
+  val bmp=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it)}}
+  if(bmp==null)return ""
+  val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+  val result=suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?> {cont->
+   recognizer.process(InputImage.fromBitmap(bmp,0))
+    .addOnSuccessListener{if(cont.isActive)cont.resume(it)}
+    .addOnFailureListener{if(cont.isActive)cont.resume(null)}}
+  if(result==null||result.text.isBlank())return "NO_TEXT_FOUND"
+  val out=StringBuilder();out.append("Image size ").append(bmp.width).append("x").append(bmp.height).append("\n")
+  for(block in result.textBlocks){for(line in block.lines){
+   val r=line.boundingBox
+   val horiz=if(r==null)"centre" else if((r.left+r.right)/2<bmp.width/3)"left" else if((r.left+r.right)/2>2*bmp.width/3)"right" else "centre"
+   val vert=if(r==null)"middle" else if((r.top+r.bottom)/2<bmp.height/3)"top" else if((r.top+r.bottom)/2>2*bmp.height/3)"bottom" else "middle"
+   out.append("text at ").append(vert).append(" ").append(horiz).append(": \"").append(line.text).append("\"\n")
+   if(out.length>3500)break
+  }}
+  out.toString()
+ }catch(e:Exception){""}
+}
+
 fun emojiReply(msg:String,count:Int):String?{
  val groups=listOf(
   listOf("😂","🤣") to listOf("😂 Okay that one got you. What is so funny, Administrator?","Still laughing? Now I need the story.","Third time. Whatever it is, it is winning. Share it.","You are gone. I will wait here laughing with you 😂","At this point we are just laughing at each other. I accept."),
@@ -554,6 +588,7 @@ class MainActivity:ComponentActivity(){
    val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived}
    if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
+ var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
@@ -568,6 +603,10 @@ class MainActivity:ComponentActivity(){
  val counts=remember{mutableStateMapOf<String,Int>()}
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
  val listState=rememberLazyListState(); val ctx=LocalContext.current
+ val imagePicker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->
+  if(uri!=null){attachedUri=uri.toString();attachedMap="";readingImage=true
+   scope.launch{val map=ocrImageMap(ctx,uri);attachedMap=map;readingImage=false
+    Toast.makeText(ctx,if(map=="NO_TEXT_FOUND")"I found no text in that image" else if(map.isBlank())"I could not read that image" else "Image read on your phone. Ask me about it.",Toast.LENGTH_LONG).show()}}}
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
  var listening by remember{mutableStateOf(false)}
  val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))SpeechRecognizer.createSpeechRecognizer(ctx) else null}catch(e:Exception){null}}
@@ -617,9 +656,11 @@ class MainActivity:ComponentActivity(){
   if(chats.none{!it.archived})newChat(false)
   else if(wasCurrent)currentId=chats.first{!it.archived}.id}
  fun send(spoken:String?=null){
-  val typed=(spoken?:input).trim()
+  val imgMap=attachedMap
+  val typedRaw=(spoken?:input).trim()
+  val typed=if(typedRaw.isEmpty()&&imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")"Look at this image and tell me what it says" else typedRaw
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
-  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""
+  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""; attachedUri=null; attachedMap=""
   editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
   if(chat.msgs.isEmpty()&&chat.title=="New chat") chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
@@ -686,11 +727,12 @@ class MainActivity:ComponentActivity(){
     val screenAsk=listOf("look at my screen","what is this","what am i looking at","see my screen","read my screen").any{lowT.contains(it)}
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
     if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
-    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank()))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
+    if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")steps.add("Reading your image|Read the text and positions on your phone. The image itself was not sent and will not be saved; only this map and your words go to the key.")
+    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nAnswer Administrator question about this image using the map. If the map cannot answer, say so honestly." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
-    val rawR=confirm?:(if(screenAsk&&screenMap.isBlank())"I cannot see your screen yet, Administrator. Turn on Zenni eyes: Settings inside me, then Accessibility, find Zenni and turn her on. Then ask me again from the app you want me to look at." else null)?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
+    val rawR=confirm?:(if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"&&brain==null)"I read this from your image on your phone, Administrator:\n\n"+imgMap.lines().filter{it.startsWith("text at")}.joinToString("\n"){it.substringAfter(": ")}+"\n\nMy keys did not answer, so that is the raw text. The image itself was not saved." else null)?:(if(screenAsk&&screenMap.isBlank())"I cannot see your screen yet, Administrator. Turn on Zenni eyes: Settings inside me, then Accessibility, find Zenni and turn her on. Then ask me again from the app you want me to look at." else null)?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
@@ -839,8 +881,16 @@ class MainActivity:ComponentActivity(){
       Box(Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).background(Panel2).clickable{pasted=""},contentAlignment=Alignment.Center){
        LineIcon("x",Cream,Modifier.size(15.dp))}}
      Spacer(Modifier.height(10.dp))}
+    if(attachedUri!=null){
+     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF170C2E)).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+      val bmp=remember(attachedUri){try{ctx.contentResolver.openInputStream(Uri.parse(attachedUri))?.use{BitmapFactory.decodeStream(it)}}catch(e:Exception){null}}
+      if(bmp!=null)Image(bmp.asImageBitmap(),contentDescription="Attached image",modifier=Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),contentScale=ContentScale.Crop)
+      Spacer(Modifier.width(10.dp))
+      Text(if(readingImage)"Reading image on your phone..." else if(attachedMap=="NO_TEXT_FOUND")"No text found in image" else "Image ready. Text read on phone, image will not be saved.",color=Cream,fontSize=13.sp,modifier=Modifier.weight(1f))
+      LineIcon("x",Cream,Modifier.size(18.dp).clickable{attachedUri=null;attachedMap=""})}
+     Spacer(Modifier.height(10.dp))}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom){
-     LineIcon("plus",accent,Modifier.size(26.dp).clickable{Toast.makeText(ctx,"Attach comes with the file layer",Toast.LENGTH_SHORT).show()}.padding(bottom=8.dp))
+     LineIcon("plus",accent,Modifier.size(26.dp).clickable{imagePicker.launch("image/*")}.padding(bottom=8.dp))
      Box(Modifier.width(10.dp))
      BasicTextField(input,{v->
        if(v.length-input.length>60&&v.length>80){val add=if(input.isNotEmpty()&&v.startsWith(input))v.removePrefix(input).trim() else v.trim();pasted=if(pasted.isEmpty())add else pasted+"\n\n"+add}else input=v},
