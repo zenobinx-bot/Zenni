@@ -497,7 +497,7 @@ class MainActivity:ComponentActivity(){
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
     val profile=ctx.getSharedPreferences("zenni_profile",Context.MODE_PRIVATE)
-    val nameMatch=Regex("(?i)my real name is ([a-z ]+?)( but| and|\.|$)").find(t)
+    val nameMatch=Regex("(?i)my real name is ([a-z ]+?)( but| and|\\.|$)").find(t)
     if(nameMatch!=null)profile.edit().putString("realName",nameMatch.groupValues[1].trim().split(" ").joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}).apply()
     val profileAnswer=when{
      t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
