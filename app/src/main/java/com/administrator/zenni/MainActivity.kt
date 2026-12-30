@@ -93,14 +93,14 @@ fun loadReminders(ctx:Context):List<Reminder>{
  val raw=ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).getString("reminders","")?:""
  return raw.lines().mapNotNull{val p=it.split("|",limit=2);if(p.size==2)p[0].toLongOrNull()?.let{a->Reminder(p[1],a)}else null}.filter{it.at>System.currentTimeMillis()}
 }
-class SavedState(val chats:List<Chat>,val currentId:Int,val nextId:Int,val dark:Boolean,val textSize:Float,val apiKey:String,val lineSeed:Int)
-fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean,textSize:Float,apiKey:String,lineSeed:Int){
+class SavedState(val chats:List<Chat>,val currentId:Int,val nextId:Int,val dark:Boolean,val textSize:Float,val groqKey:String,val openRouterKey:String,val cloudflareToken:String,val cloudflareAccount:String,val lineSeed:Int)
+fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean,textSize:Float,groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,lineSeed:Int){
  try{
   val arr=org.json.JSONArray()
   for(c in chats.filter{it.msgs.isNotEmpty()}){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
    val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);ms.put(mo)}
    o.put("msgs",ms);arr.put(o)}
-  val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("apiKey",apiKey);root.put("lineSeed",lineSeed)
+  val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("groqKey",groqKey);root.put("openRouterKey",openRouterKey);root.put("cloudflareToken",cloudflareToken);root.put("cloudflareAccount",cloudflareAccount);root.put("lineSeed",lineSeed)
   ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putString("state_v1",root.toString()).apply()
  }catch(e:Exception){}
 }
@@ -117,7 +117,7 @@ fun loadState(ctx:Context):SavedState?{
     c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false)))}
    list.add(c)}
   if(list.isEmpty())return null
-  return SavedState(list,root.optInt("currentId",list[0].id),root.optInt("nextId",(list.maxOf{it.id}+1)),root.optBoolean("dark",true),root.optDouble("textSize",16.0).toFloat(),root.optString("apiKey",""),root.optInt("lineSeed",0))
+  return SavedState(list,root.optInt("currentId",list[0].id),root.optInt("nextId",(list.maxOf{it.id}+1)),root.optBoolean("dark",true),root.optDouble("textSize",16.0).toFloat(),root.optString("groqKey",""),root.optString("openRouterKey",""),root.optString("cloudflareToken",""),root.optString("cloudflareAccount",""),root.optInt("lineSeed",0))
  }catch(e:Exception){return null}
 }
 class ZenniBootReceiver:BroadcastReceiver(){
@@ -193,42 +193,32 @@ val Bg=Color(0xFF24124A); val Panel=Color(0xFF422A7D); val Panel2=Color(0xFF4A2E
 val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
 val LightBg=Color(0xFFB3A1D6); val LightPanel=Color(0xFFC2B2E0)
 
-suspend fun deepBrain(key:String,history:List<Msg>,ask:String):String?{
- if(key.isBlank())return null
- return withContext(Dispatchers.IO){
-  try{
-   val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler, no long lectures unless asked. If the ask is one word, give dictionary meaning, type (noun/verb/etc), and one short example. If unsure, say so plainly."
-   val contents=org.json.JSONArray()
-   for(m in history.takeLast(12)){if(m.pastedWords>0)continue
-    contents.put(org.json.JSONObject().put("role",if(m.user)"user" else "model")
-     .put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",m.text.take(4000)))))}
-   if(contents.length()==0||history.lastOrNull()?.text!=ask)
-    contents.put(org.json.JSONObject().put("role","user").put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",ask.take(8000)))))
-   val body=org.json.JSONObject()
-    .put("systemInstruction",org.json.JSONObject().put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",sys))))
-    .put("contents",contents)
-    .put("generationConfig",org.json.JSONObject().put("temperature",0.7).put("maxOutputTokens",1024))
-   val url=URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="+key.trim())
-   val con=url.openConnection() as HttpURLConnection
-   con.requestMethod="POST";con.doOutput=true;con.connectTimeout=20000;con.readTimeout=45000
-   con.setRequestProperty("Content-Type","application/json")
-   con.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-   val code=con.responseCode
-   val text=(if(code in 200..299)con.inputStream else con.errorStream)?.bufferedReader()?.readText()?:""
-   if(code !in 200..299){
-    val msg=try{org.json.JSONObject(text).getJSONObject("error").optString("message")}catch(e:Exception){""}
-    return@withContext "Deep brain failed ($code). "+(if(msg.isNotBlank())msg.take(220) else "Check your API key and data, Administrator.")
-   }
-   val parts=org.json.JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
-    ?.optJSONObject("content")?.optJSONArray("parts")
-   val out=StringBuilder()
-   if(parts!=null)for(i in 0 until parts.length())out.append(parts.optJSONObject(i)?.optString("text")?:"")
-   out.toString().trim().ifEmpty{null}
-  }catch(e:Exception){
-   "Deep brain could not reach the internet. Check data and try again, Administrator."
-  }
- }
-}
+class BrainKey(val name:String,val url:String,val model:String,val key:String)
+suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extra:String=""):String?{
+ if(p.key.isBlank())return null
+ return withContext(Dispatchers.IO){try{
+  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" If unsure, say so plainly."+extra
+  val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
+  for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
+  if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
+  val body=org.json.JSONObject().put("model",p.model).put("messages",msgs).put("temperature",0.7).put("max_tokens",1024)
+  val con=URL(p.url).openConnection() as HttpURLConnection
+  con.requestMethod="POST";con.doOutput=true;con.connectTimeout=20000;con.readTimeout=45000
+  con.setRequestProperty("Content-Type","application/json");con.setRequestProperty("Authorization","Bearer "+p.key.filter{!it.isWhitespace()})
+  con.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+  val code=con.responseCode;val text=(if(code in 200..299)con.inputStream else con.errorStream)?.bufferedReader()?.readText()?:""
+  if(code !in 200..299)return@withContext null
+  org.json.JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.ifEmpty{null}
+ }catch(e:Exception){null}}}
+suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,history:List<Msg>,ask:String,memory:String="",deepSearch:Boolean=false):String?{
+ val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.1-8b-instruct",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
+ if(keys.isEmpty())return null
+ if(!deepSearch){for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)return r};return null}
+ val answers=mutableListOf<String>();for(k in keys){val r=callBrain(k,history,ask,memory);if(r!=null)answers.add(r)}
+ if(answers.isEmpty())return null;if(answers.size==1)return answers[0]
+ val joined=answers.mapIndexed{i,a->"Answer ${i+1}: "+a}.joinToString("\n\n")
+ for(k in keys){val r=callBrain(k,emptyList(),"Question: "+ask+"\n\n"+joined,memory," Compare the answers given. Where they agree, trust it. Where they disagree, pick the most correct. Give ONE final answer only. Never mention answers, keys, or comparing.");if(r!=null)return r}
+ return answers[0]}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
@@ -349,7 +339,7 @@ class MainActivity:ComponentActivity(){
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var apiKey by remember{mutableStateOf(saved?.apiKey?:"")}
+ var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; var groqKey by remember{mutableStateOf(saved?.groqKey?:"")}; var openRouterKey by remember{mutableStateOf(saved?.openRouterKey?:"")}; var cloudflareToken by remember{mutableStateOf(saved?.cloudflareToken?:"")}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var textSize by remember{mutableStateOf(saved?.textSize?:16f)}
  val ctx0=LocalContext.current
   val reminders=remember{mutableStateListOf<Reminder>().apply{addAll(loadReminders(ctx0))}}
@@ -360,10 +350,10 @@ class MainActivity:ComponentActivity(){
  val listState=rememberLazyListState(); val ctx=LocalContext.current
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
  LaunchedEffect(Unit){snapshotFlow{
-   val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(apiKey).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
+   val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(groqKey).append(openRouterKey).append(cloudflareToken).append(cloudflareAccount).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
    for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
     for(m in c.msgs)sb.append('~').append(m.user).append(m.text.length).append(m.text.hashCode())}
-   sb.toString()}.collect{saveState(ctx,chats,currentId,nextId,dark,textSize,apiKey,lineSeed)}}
+   sb.toString()}.collect{saveState(ctx,chats,currentId,nextId,dark,textSize,groqKey,openRouterKey,cloudflareToken,cloudflareAccount,lineSeed)}}
  LaunchedEffect(Unit){while(true){
   nowMs=System.currentTimeMillis()
    if(ZenniState.pausedAt>0L&&ZenniState.resumedAt>ZenniState.pausedAt&&ZenniState.resumedAt-ZenniState.pausedAt>=120000L){
@@ -413,8 +403,9 @@ class MainActivity:ComponentActivity(){
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
     val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
-    val needsDeep=local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
-    val r=confirm?:(if(needsDeep)deepBrain(apiKey,chat.msgs.toList(),t)?:(if(apiKey.isBlank())local+"\n\nPaste your Gemini API key in Settings and I will answer for real." else local) else local)
+    val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
+     val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
+    val r=confirm?:(if(needsDeep)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}},deepSearch)?:(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator. I will answer locally until one returns.") else local)
     if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
@@ -559,7 +550,7 @@ class MainActivity:ComponentActivity(){
  }
  if(showSettings){
   ModalBottomSheet(onDismissRequest={showSettings=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
-   Column(Modifier.fillMaxWidth().padding(24.dp)){
+   Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)){
     Row{Text("Settings",color=accent,fontSize=28.sp,fontFamily=FontFamily.Serif);Spacer(Modifier.weight(1f))
      LineIcon("x",fg,Modifier.size(22.dp).clickable{showSettings=false})}
     Spacer(Modifier.height(22.dp)); Text("T E X T   S I Z E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
@@ -584,10 +575,15 @@ class MainActivity:ComponentActivity(){
       scheduleZenniAlarm(ctx,System.currentTimeMillis()+5000,"Zenni","$g, Administrator. I am here when you need me.",999);Toast.makeText(ctx,"Leave Zenni now. Test in 5 seconds.",Toast.LENGTH_LONG).show()
       Toast.makeText(ctx,"Greeting sent as notification",Toast.LENGTH_SHORT).show()}.padding(horizontal=16.dp,vertical=12.dp)){
       Text("Test greeting notification",color=Cream)}} 
-    Spacer(Modifier.height(22.dp)); Text("A P I   K E Y",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
-     BasicTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(apiKey.isEmpty())Text("Paste your API key",color=muted);it()})}
-    Spacer(Modifier.height(22.dp))
+    Spacer(Modifier.height(22.dp)); Text("A P I   K E Y S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+     Text("Key 1 \u00b7 Groq (main)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(groqKey,{groqKey=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(groqKey.isEmpty())Text("Paste Groq key",color=muted);it()})}
+     Spacer(Modifier.height(14.dp)); Text("Key 2 \u00b7 OpenRouter (backup)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(openRouterKey,{openRouterKey=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(openRouterKey.isEmpty())Text("Paste OpenRouter key",color=muted);it()})}
+     Spacer(Modifier.height(14.dp)); Text("Key 3 \u00b7 Cloudflare token",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(cloudflareToken,{cloudflareToken=it},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(cloudflareToken.isEmpty())Text("Paste Cloudflare token",color=muted);it()})}
+     Spacer(Modifier.height(14.dp)); Text("If a key finishes or fails, I switch to the next one silently. Say deep search and I ask all 3 and compare.",color=muted,lineHeight=21.sp)
+     Spacer(Modifier.height(22.dp))
     Row{Text("U S A G E",color=muted,fontSize=12.sp);Spacer(Modifier.weight(1f));Text("Used: 0 / Left: --",color=fg)}
     Spacer(Modifier.height(18.dp))
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).clickable{dark=!dark}.padding(16.dp)){
@@ -597,7 +593,7 @@ class MainActivity:ComponentActivity(){
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment=Alignment.CenterVertically){LoadingCat(52.dp);Spacer(Modifier.width(12.dp));Text("L O A D I N G",color=muted,fontSize=12.sp)}
     Spacer(Modifier.height(16.dp))
-    Text("Chats, settings and the API key above are saved on this phone.",color=muted,lineHeight=22.sp)
+    Text("Chats, settings and the API keys above are saved on this phone.",color=muted,lineHeight=22.sp)
     Spacer(Modifier.height(28.dp))
    }
   }
