@@ -432,6 +432,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "pin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f)}
    "archive"->{line(.16f,.24f,.84f,.24f);line(.22f,.24f,.22f,.84f);line(.78f,.24f,.78f,.84f);line(.22f,.84f,.78f,.84f);line(.40f,.50f,.60f,.50f)}
    "trash"->{line(.18f,.26f,.82f,.26f);line(.38f,.26f,.38f,.16f);line(.62f,.26f,.62f,.16f);line(.38f,.16f,.62f,.16f);line(.26f,.26f,.32f,.88f);line(.74f,.26f,.68f,.88f);line(.32f,.88f,.68f,.88f);line(.44f,.42f,.44f,.72f);line(.56f,.42f,.56f,.72f)}
+   "speaker"->{line(.14f,.42f,.30f,.42f);line(.30f,.42f,.52f,.24f);line(.52f,.24f,.52f,.76f);line(.52f,.76f,.30f,.58f);line(.30f,.58f,.14f,.58f);line(.14f,.58f,.14f,.42f);drawArc(color,-55f,110f,false,Offset(w*.52f,h*.28f),androidx.compose.ui.geometry.Size(w*.34f,h*.44f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round));drawArc(color,-55f,110f,false,Offset(w*.60f,h*.16f),androidx.compose.ui.geometry.Size(w*.38f,h*.68f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))}
    "copy"->{line(.34f,.30f,.84f,.30f);line(.84f,.30f,.84f,.88f);line(.84f,.88f,.34f,.88f);line(.34f,.88f,.34f,.30f);line(.16f,.70f,.16f,.14f);line(.16f,.14f,.66f,.14f)}
    "chevD"->{line(.24f,.36f,.5f,.66f);line(.5f,.66f,.76f,.36f)}
    "chevU"->{line(.24f,.64f,.5f,.34f);line(.5f,.34f,.76f,.64f)}
@@ -480,7 +481,7 @@ class MainActivity:ComponentActivity(){
    val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived}
    if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
- var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
+ var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
@@ -551,7 +552,10 @@ class MainActivity:ComponentActivity(){
     val profile=ctx.getSharedPreferences("zenni_profile",Context.MODE_PRIVATE)
     val nameMatch=Regex("(?i)my real name is ([a-z ]+?)( but| and|\\.|$)").find(t)
     if(nameMatch!=null)profile.edit().putString("realName",nameMatch.groupValues[1].trim().split(" ").joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}).apply()
+    val repeatAsk=t.lowercase().trim().trim('.','!','?') in listOf("again","say that again","say it again","repeat that","repeat","speak that","read that","say that","say what you just said again","say what you just say again","say what you said again","what did you just say","what did you say")
+    val prevAnswer=chat.msgs.lastOrNull{!it.user}?.text
     val profileAnswer=when{
+     repeatAsk&&prevAnswer!=null->prevAnswer
      t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
@@ -584,7 +588,7 @@ class MainActivity:ComponentActivity(){
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
     if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
-    if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||t.lowercase().trim() in listOf("speak that","read that","say that"))ZenniVoice.speak(if(t.lowercase().trim() in listOf("speak that","read that","say that"))(chat.msgs.lastOrNull{!it.user&&it.text!=r}?.text?:r) else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
@@ -694,6 +698,9 @@ class MainActivity:ComponentActivity(){
           Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
            val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
            cm.setPrimaryClip(ClipData.newPlainText("zenni",m.text));Toast.makeText(ctx,"Copied",Toast.LENGTH_SHORT).show()}.padding(4.dp))
+          Spacer(Modifier.width(14.dp))
+          LineIcon("speaker",if(speakingIdx==idx)Gold else accent,Modifier.size(18.dp).clickable{if(speakingIdx==idx){ZenniVoice.stop();speakingIdx=null}else{speakingIdx=idx;ZenniVoice.speak(m.text)}}.padding(2.dp))
+          Text(if(speakingIdx==idx)" Stop" else " Speak",color=if(speakingIdx==idx)Gold else accent,fontSize=13.sp,modifier=Modifier.clickable{if(speakingIdx==idx){ZenniVoice.stop();speakingIdx=null}else{speakingIdx=idx;ZenniVoice.speak(m.text)}}.padding(4.dp))
           Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
         }
        }
