@@ -683,11 +683,14 @@ class MainActivity:ComponentActivity(){
     BrainLog.steps=mutableListOf()
     val dictAnswer=if(read.chosen=="dictionary"&&read.target.isNotBlank())dictionaryLookup(ctx,read.target) else null
     if(dictAnswer!=null)steps.add("Dictionary|Looked up \""+read.target+"\" in my dictionary and saved it, so next time is offline.")
-    val brain=if(needsDeep&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
+    val screenAsk=listOf("look at my screen","what is this","what am i looking at","see my screen","read my screen").any{lowT.contains(it)}
+    val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
+    if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
+    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank()))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
-    val rawR=confirm?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
+    val rawR=confirm?:(if(screenAsk&&screenMap.isBlank())"I cannot see your screen yet, Administrator. Turn on Zenni eyes: Settings inside me, then Accessibility, find Zenni and turn her on. Then ask me again from the app you want me to look at." else null)?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
@@ -858,6 +861,9 @@ class MainActivity:ComponentActivity(){
    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)){
     Row{Text("Settings",color=accent,fontSize=28.sp,fontFamily=FontFamily.Serif);Spacer(Modifier.weight(1f))
      LineIcon("x",fg,Modifier.size(22.dp).clickable{showSettings=false})}
+    Spacer(Modifier.height(22.dp)); Text("Z E N N I   E Y E S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Gold).clickable{try{ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}catch(e:Exception){}}.padding(14.dp)){Text("Turn on Zenni eyes in Accessibility",color=Color(0xFF2A1850),fontWeight=FontWeight.Bold)}
+    Text("Find Zenni in the list and turn her on. Then ask: look at my screen. She reads text and buttons only, no picture leaves your phone.",color=muted,fontSize=12.sp)
     Spacer(Modifier.height(22.dp)); Text("T E X T   S I Z E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
      Box(Modifier.size(46.dp).clip(CircleShape).background(Panel2).clickable{if(textSize>13f)textSize-=1f},contentAlignment=Alignment.Center){Text("A-",color=Cream,fontWeight=FontWeight.Bold)}
