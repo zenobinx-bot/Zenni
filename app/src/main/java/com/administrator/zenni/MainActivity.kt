@@ -15,6 +15,10 @@ import java.util.Calendar
 import android.os.Bundle
 import android.widget.Toast
 import android.speech.tts.TextToSpeech
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.content.pm.PackageManager
 import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -438,6 +442,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "pin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f)}
    "archive"->{line(.16f,.24f,.84f,.24f);line(.22f,.24f,.22f,.84f);line(.78f,.24f,.78f,.84f);line(.22f,.84f,.78f,.84f);line(.40f,.50f,.60f,.50f)}
    "trash"->{line(.18f,.26f,.82f,.26f);line(.38f,.26f,.38f,.16f);line(.62f,.26f,.62f,.16f);line(.38f,.16f,.62f,.16f);line(.26f,.26f,.32f,.88f);line(.74f,.26f,.68f,.88f);line(.32f,.88f,.68f,.88f);line(.44f,.42f,.44f,.72f);line(.56f,.42f,.56f,.72f)}
+   "mic"->{drawRoundRect(color,Offset(w*.38f,h*.08f),androidx.compose.ui.geometry.Size(w*.24f,h*.44f),androidx.compose.ui.geometry.CornerRadius(w*.12f,w*.12f));drawArc(color,0f,180f,false,Offset(w*.22f,h*.30f),androidx.compose.ui.geometry.Size(w*.56f,h*.52f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round));line(.5f,.82f,.5f,.94f);line(.34f,.94f,.66f,.94f)}
    "speaker"->{line(.14f,.42f,.30f,.42f);line(.30f,.42f,.52f,.24f);line(.52f,.24f,.52f,.76f);line(.52f,.76f,.30f,.58f);line(.30f,.58f,.14f,.58f);line(.14f,.58f,.14f,.42f);drawArc(color,-55f,110f,false,Offset(w*.52f,h*.28f),androidx.compose.ui.geometry.Size(w*.34f,h*.44f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round));drawArc(color,-55f,110f,false,Offset(w*.60f,h*.16f),androidx.compose.ui.geometry.Size(w*.38f,h*.68f),style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round))}
    "copy"->{line(.34f,.30f,.84f,.30f);line(.84f,.30f,.84f,.88f);line(.84f,.88f,.34f,.88f);line(.34f,.88f,.34f,.30f);line(.16f,.70f,.16f,.14f);line(.16f,.14f,.66f,.14f)}
    "chevD"->{line(.24f,.36f,.5f,.66f);line(.5f,.66f,.76f,.36f)}
@@ -502,6 +507,33 @@ class MainActivity:ComponentActivity(){
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
  val listState=rememberLazyListState(); val ctx=LocalContext.current
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
+ var listening by remember{mutableStateOf(false)}
+ val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))SpeechRecognizer.createSpeechRecognizer(ctx) else null}catch(e:Exception){null}}
+ DisposableEffect(Unit){onDispose{try{recognizer?.destroy()}catch(e:Exception){}}}
+ fun toggleMic(){
+  if(listening){try{recognizer?.stopListening()}catch(e:Exception){};listening=false;return}
+  if(ctx.checkSelfPermission("android.permission.RECORD_AUDIO")!=PackageManager.PERMISSION_GRANTED){
+   try{(ctx as? ComponentActivity)?.requestPermissions(arrayOf("android.permission.RECORD_AUDIO"),11)}catch(e:Exception){}
+   Toast.makeText(ctx,"Allow microphone, then tap mic again",Toast.LENGTH_LONG).show();return}
+  if(recognizer==null){Toast.makeText(ctx,"No speech service on this phone",Toast.LENGTH_LONG).show();return}
+  ZenniVoice.stop()
+  recognizer.setRecognitionListener(object:RecognitionListener{
+   override fun onReadyForSpeech(p:Bundle?){listening=true}
+   override fun onBeginningOfSpeech(){}
+   override fun onRmsChanged(v:Float){}
+   override fun onBufferReceived(b:ByteArray?){}
+   override fun onEndOfSpeech(){listening=false}
+   override fun onError(e:Int){listening=false;if(e!=7&&e!=6)Toast.makeText(ctx,"I did not catch that. Tap mic and try again",Toast.LENGTH_SHORT).show()}
+   override fun onResults(r:Bundle?){listening=false;val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty();if(t.isNotEmpty()){input="";send(t)}}
+   override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(t.isNotEmpty())input=t}
+   override fun onEvent(t:Int,p:Bundle?){}
+  })
+  val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-NG");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+   putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)}
+  try{listening=true;recognizer.startListening(intent)}catch(e:Exception){listening=false;Toast.makeText(ctx,"Mic could not start",Toast.LENGTH_SHORT).show()}
+ }
  LaunchedEffect(Unit){snapshotFlow{
    val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(groqKey).append(openRouterKey).append(cloudflareToken).append(cloudflareAccount).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
    for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
@@ -521,8 +553,8 @@ class MainActivity:ComponentActivity(){
  fun deleteChat(c:Chat){val wasCurrent=currentId==c.id;chats.remove(c);editingIndex=null;bubbleMenu=null
   if(chats.none{!it.archived})newChat(false)
   else if(wasCurrent)currentId=chats.first{!it.archived}.id}
- fun send(){
-  val typed=input.trim()
+ fun send(spoken:String?=null){
+  val typed=(spoken?:input).trim()
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
   if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""
   editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
@@ -743,8 +775,11 @@ class MainActivity:ComponentActivity(){
        if(v.length-input.length>60&&v.length>80){val add=if(input.isNotEmpty()&&v.startsWith(input))v.removePrefix(input).trim() else v.trim();pasted=if(pasted.isEmpty())add else pasted+"\n\n"+add}else input=v},
       Modifier.weight(1f).heightIn(min=28.dp,max=110.dp).padding(bottom=8.dp),
       textStyle=TextStyle(color=fg,fontSize=(textSize+1).sp),
-      decorationBox={if(input.isEmpty())Text(if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
-     Box(Modifier.width(10.dp))
+      decorationBox={if(input.isEmpty())Text(if(listening)"Listening..." else if(pasted.isEmpty())"Message Zenni" else "Ask Zenni",color=muted,fontSize=17.sp);it()})
+     Box(Modifier.width(6.dp))
+     Box(Modifier.size(44.dp).clip(CircleShape).background(if(listening)Gold else Color.Transparent).border(1.dp,if(listening)Gold else accent,CircleShape).clickable{toggleMic()},contentAlignment=Alignment.Center){
+      LineIcon("mic",if(listening)Color(0xFF1B0F33) else accent,Modifier.size(22.dp))}
+     Box(Modifier.width(8.dp))
      Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Color(0xFF4A2E8C) else Gold).clickable{send()},contentAlignment=Alignment.Center){
       ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())(if(dark)muted else Color(0xFF8B76BE)) else Color(0xFF1B0F33))}}
    }
