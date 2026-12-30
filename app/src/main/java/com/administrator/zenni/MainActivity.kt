@@ -568,7 +568,7 @@ class MainActivity:ComponentActivity(){
    .then(if(active)Modifier.border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(16.dp)) else Modifier)
    .pointerInput(c.id){detectTapGestures(onTap={onClick()},onLongPress={menu=true})}
    .padding(14.dp)){
-   Row{if(c.pinned){LineIcon("pin",GoldLight,Modifier.size(16.dp));Spacer(Modifier.width(6.dp))}
+   Row{if(c.pinned){Image(painterResource(R.drawable.zenni_pin),contentDescription=null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(6.dp))}
      Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
     Text(run{val d=(System.currentTimeMillis()-c.createdAt)/60000;when{d<1L->"Now";d<60L->"${d}m";d<1440L->"${d/60}h";else->"${d/1440}d"}},color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
    val last=c.msgs.lastOrNull{it.pastedWords==0}?.text?:"No messages yet"
@@ -581,11 +581,11 @@ class MainActivity:ComponentActivity(){
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF54388F)).clickable{menu=false;rename=true}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("newchat",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{c.pinned=!c.pinned;menu=false}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon(if(c.pinned)"unpin" else "pin",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
+     Image(painterResource(R.drawable.zenni_pin),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{menu=false;c.archived=!c.archived;if(c.archived)onArchive()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("archive",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=17.sp)}
+     Image(painterResource(R.drawable.zenni_archive),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{menu=false;onDelete()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("trash",Color(0xFFFF7A6B),Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Delete",color=Color(0xFFFF7A6B),fontSize=17.sp)}
+     Image(painterResource(R.drawable.zenni_delete),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text("Delete",color=Color(0xFFFF7A6B),fontSize=17.sp)}
    }}
  }
  if(rename){
