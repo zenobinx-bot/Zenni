@@ -510,6 +510,7 @@ class MainActivity:ComponentActivity(){
  var listening by remember{mutableStateOf(false)}
  val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))SpeechRecognizer.createSpeechRecognizer(ctx) else null}catch(e:Exception){null}}
  DisposableEffect(Unit){onDispose{try{recognizer?.destroy()}catch(e:Exception){}}}
+ val sendRef=remember{mutableStateOf<((String)->Unit)?>(null)}
  fun toggleMic(){
   if(listening){try{recognizer?.stopListening()}catch(e:Exception){};listening=false;return}
   if(ctx.checkSelfPermission("android.permission.RECORD_AUDIO")!=PackageManager.PERMISSION_GRANTED){
@@ -524,7 +525,7 @@ class MainActivity:ComponentActivity(){
    override fun onBufferReceived(b:ByteArray?){}
    override fun onEndOfSpeech(){listening=false}
    override fun onError(e:Int){listening=false;if(e!=7&&e!=6)Toast.makeText(ctx,"I did not catch that. Tap mic and try again",Toast.LENGTH_SHORT).show()}
-   override fun onResults(r:Bundle?){listening=false;val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty();if(t.isNotEmpty()){input="";send(t)}}
+   override fun onResults(r:Bundle?){listening=false;val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty();if(t.isNotEmpty()){input="";sendRef.value?.invoke(t)}}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(t.isNotEmpty())input=t}
    override fun onEvent(t:Int,p:Bundle?){}
   })
@@ -628,6 +629,7 @@ class MainActivity:ComponentActivity(){
     if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
     if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
+ sendRef.value={send(it)}
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
    Column(Modifier.fillMaxSize().padding(18.dp)){
