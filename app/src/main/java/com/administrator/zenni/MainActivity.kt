@@ -14,6 +14,8 @@ import androidx.compose.ui.window.Dialog
 import java.util.Calendar
 import android.os.Bundle
 import android.widget.Toast
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
@@ -311,6 +313,21 @@ fun recallKnowledge(ctx:Context,q:String):String?{
  return null}
 
 
+
+object ZenniVoice{
+ var tts:TextToSpeech?=null; var ready=false
+ fun init(ctx:Context){if(tts!=null)return
+  tts=TextToSpeech(ctx.applicationContext){status->
+   if(status==TextToSpeech.SUCCESS){ready=true
+    tts?.language=Locale.UK;tts?.setPitch(1.18f);tts?.setSpeechRate(0.96f)
+    val v=tts?.voices?.firstOrNull{it.name.lowercase().contains("female")||it.name.lowercase().contains("-f-")||it.name.lowercase().endsWith("f")}
+    if(v!=null)tts?.voice=v}}}
+ fun speak(text:String){if(!ready)return
+  val clean=text.replace(Regex("[^\\p{L}\\p{N} .,!?;:'\\-]")," ").replace(Regex("\\s+")," ").trim()
+  if(clean.isNotBlank())tts?.speak(clean.take(900),TextToSpeech.QUEUE_FLUSH,null,"zenni")}
+ fun stop(){tts?.stop()}
+}
+
 fun emojiReply(msg:String,count:Int):String?{
  val groups=listOf(
   listOf("😂","🤣") to listOf("😂 Okay that one got you. What is so funny, Administrator?","Still laughing? Now I need the story.","Third time. Whatever it is, it is winning. Share it.","You are gone. I will wait here laughing with you 😂","At this point we are just laughing at each other. I accept."),
@@ -465,7 +482,7 @@ class MainActivity:ComponentActivity(){
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}
+ var showSettings by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}
   var textSize by remember{mutableStateOf(saved?.textSize?:16f)}
@@ -567,7 +584,7 @@ class MainActivity:ComponentActivity(){
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
     if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
-    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||t.lowercase().trim() in listOf("speak that","read that","say that"))ZenniVoice.speak(if(t.lowercase().trim() in listOf("speak that","read that","say that"))(chat.msgs.lastOrNull{!it.me&&it.text!=r}?.text?:r) else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
@@ -731,6 +748,11 @@ class MainActivity:ComponentActivity(){
      Text("  ${textSize.toInt()}  ",color=fg,fontSize=18.sp,modifier=Modifier.weight(1f))
      Box(Modifier.size(46.dp).clip(CircleShape).background(Gold).clickable{if(textSize<24f)textSize+=1f},contentAlignment=Alignment.Center){Text("A+",color=Color(0xFF1B0F33),fontWeight=FontWeight.Bold)}}
     Spacer(Modifier.height(8.dp)); Text("Preview text at this size.",color=fg,fontSize=textSize.sp)
+    Spacer(Modifier.height(22.dp)); Text("Z E N N I   V O I C E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     Column(Modifier.weight(1f)){Text("Speak replies",color=fg,fontSize=17.sp)
+      Text("Free phone voice, tuned soft and feminine. Say speak that anytime.",color=muted,lineHeight=20.sp)}
+     Switch(checked=voiceOn,onCheckedChange={voiceOn=it;keyPrefs.edit().putBoolean("voiceOn",it).apply();if(it)ZenniVoice.speak("Hello Administrator. This is my voice. I am here.") else ZenniVoice.stop()})}
     Spacer(Modifier.height(22.dp)); Text("Z E N N I   C L O C K",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
      Text(clockLabelSec(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
