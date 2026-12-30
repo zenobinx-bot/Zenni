@@ -323,8 +323,13 @@ object ZenniVoice{
  fun init(ctx:Context){if(tts!=null)return
   tts=TextToSpeech(ctx.applicationContext){status->
    if(status==TextToSpeech.SUCCESS){ready=true
-    tts?.language=Locale.UK;tts?.setPitch(1.18f);tts?.setSpeechRate(0.96f)
-    val v=tts?.voices?.firstOrNull{it.name.lowercase().contains("female")||it.name.lowercase().contains("-f-")||it.name.lowercase().endsWith("f")}
+    tts?.language=Locale.US;tts?.setPitch(1.0f);tts?.setSpeechRate(1.0f)
+    val voices=tts?.voices?.filter{it.locale.language=="en"&&!it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)}?:emptyList()
+    val v=voices.filter{it.locale.country=="US"&&!it.isNetworkConnectionRequired}
+      .sortedWith(compareByDescending<android.speech.tts.Voice>{it.quality}.thenBy{it.latency})
+      .firstOrNull{val n=it.name.lowercase();n.contains("female")||n.contains("-f-")||n.endsWith("f")||n.contains("sfg")||n.contains("tpf")||n.contains("iol")}
+      ?:voices.filter{it.locale.country=="US"&&!it.isNetworkConnectionRequired}
+        .sortedWith(compareByDescending<android.speech.tts.Voice>{it.quality}.thenBy{it.latency}).firstOrNull()
     if(v!=null)tts?.voice=v}}}
  fun speak(text:String){if(!ready)return
   val clean=text.replace(Regex("[^\\p{L}\\p{N} .,!?;:'\\-]")," ").replace(Regex("\\s+")," ").trim()
