@@ -568,25 +568,29 @@ class MainActivity:ComponentActivity(){
    .then(if(active)Modifier.border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(16.dp)) else Modifier)
    .pointerInput(c.id){detectTapGestures(onTap={onClick()},onLongPress={menu=true})}
    .padding(14.dp)){
-   Row{if(c.pinned){Image(painterResource(R.drawable.zenni_pin),contentDescription=null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(6.dp))}
-     Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-    Text(run{val d=(System.currentTimeMillis()-c.createdAt)/60000;when{d<1L->"Now";d<60L->"${d}m";d<1440L->"${d/60}h";else->"${d/1440}d"}},color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})}
+    Row(verticalAlignment=Alignment.CenterVertically){
+      Text(c.title,color=if(active)GoldLight else fg,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+    Text(run{val d=(System.currentTimeMillis()-c.createdAt)/60000;when{d<1L->"Now";d<60L->"${d}m";d<1440L->"${d/60}h";else->"${d/1440}d"}},color=Muted,fontSize=12.sp);Text("  •••",color=Muted,modifier=Modifier.clickable{menu=true})
+     if(c.pinned){Spacer(Modifier.width(8.dp));Image(painterResource(R.drawable.zenni_pin),contentDescription="Pinned",modifier=Modifier.size(20.dp))}}
    val last=c.msgs.lastOrNull{it.pastedWords==0}?.text?:"No messages yet"
    Text(last.replace("\n"," "),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().padding(top=4.dp))
   }
-  if(menu)Dialog(onDismissRequest={menu=false}){
-   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF3B2373)).padding(18.dp)){
-    Text(c.title,color=Cream,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(6.dp))
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF54388F)).clickable{menu=false;rename=true}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("newchat",GoldLight,Modifier.size(22.dp));Spacer(Modifier.width(14.dp));Text("Rename",color=Cream,fontSize=17.sp)}
-    Row(Modifier.fillMaxWidth().clickable{c.pinned=!c.pinned;menu=false}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     Image(painterResource(R.drawable.zenni_pin),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=17.sp)}
-    Row(Modifier.fillMaxWidth().clickable{menu=false;c.archived=!c.archived;if(c.archived)onArchive()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     Image(painterResource(R.drawable.zenni_archive),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=17.sp)}
-    Row(Modifier.fillMaxWidth().clickable{menu=false;onDelete()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-     Image(painterResource(R.drawable.zenni_delete),contentDescription=null,modifier=Modifier.size(26.dp));Spacer(Modifier.width(14.dp));Text("Delete",color=Color(0xFFFF7A6B),fontSize=17.sp)}
-   }}
+   DropdownMenu(expanded=menu,onDismissRequest={menu=false},
+    modifier=Modifier.width(212.dp).background(Color(0xFF3B2373)).border(1.dp,Color(0xFF6D4FC2),RoundedCornerShape(18.dp)),
+    shape=RoundedCornerShape(18.dp),containerColor=Color(0xFF3B2373)){
+    DropdownMenuItem(text={Text("Rename",color=Cream,fontSize=15.sp)},
+     leadingIcon={LineIcon("newchat",GoldLight,Modifier.size(20.dp))},
+     onClick={menu=false;rename=true},contentPadding=PaddingValues(horizontal=14.dp,vertical=2.dp),modifier=Modifier.height(44.dp))
+    DropdownMenuItem(text={Text(if(c.pinned)"Unpin" else "Pin",color=Cream,fontSize=15.sp)},
+     leadingIcon={Image(painterResource(R.drawable.zenni_pin),contentDescription=null,modifier=Modifier.size(22.dp))},
+     onClick={c.pinned=!c.pinned;menu=false},contentPadding=PaddingValues(horizontal=14.dp,vertical=2.dp),modifier=Modifier.height(44.dp))
+    DropdownMenuItem(text={Text(if(c.archived)"Unarchive" else "Archive",color=Cream,fontSize=15.sp)},
+     leadingIcon={Image(painterResource(R.drawable.zenni_archive),contentDescription=null,modifier=Modifier.size(22.dp))},
+     onClick={menu=false;c.archived=!c.archived;if(c.archived)onArchive()},contentPadding=PaddingValues(horizontal=14.dp,vertical=2.dp),modifier=Modifier.height(44.dp))
+    DropdownMenuItem(text={Text("Delete",color=Color(0xFFFF7A6B),fontSize=15.sp)},
+     leadingIcon={Image(painterResource(R.drawable.zenni_delete),contentDescription=null,modifier=Modifier.size(22.dp))},
+     onClick={menu=false;onDelete()},contentPadding=PaddingValues(horizontal=14.dp,vertical=2.dp),modifier=Modifier.height(44.dp))
+   }
  }
  if(rename){
   var name by remember{mutableStateOf(c.title)}
