@@ -201,7 +201,7 @@ class BrainKey(val name:String,val url:String,val model:String,val key:String)
 suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extra:String=""):String?{
  if(p.key.isBlank())return null
  return withContext(Dispatchers.IO){try{
-  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" If unsure, say so plainly. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
+  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" Use the live web evidence when given and name the source briefly. If still unsure, give your best answer and say you are not fully sure. Never refuse with only I do not have that information. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
   val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
   for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
   if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
@@ -257,6 +257,40 @@ fun saveKnowledge(ctx:Context,q:String,a:String){try{
  if(old.contains(entry.take(80)))return
  val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()}).take(60)
  p.edit().putString("items",items.joinToString("\n")).apply()}catch(e:Exception){}}
+
+fun stripHtml(h:String):String{return h.replace(Regex("(?is)<script.*?</script>")," ").replace(Regex("(?is)<style.*?</style>")," ")
+ .replace(Regex("<[^>]+>")," ").replace("&amp;","&").replace("&quot;","\"").replace("&#x27;","'").replace("&lt;","<").replace("&gt;",">").replace("&nbsp;"," ")
+ .replace(Regex("\\s+")," ").trim()}
+fun fetchUrl(u:String):String{return try{val c=URL(u).openConnection() as HttpURLConnection
+ c.connectTimeout=12000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0 (Android) Zenni/1.0")
+ if(c.responseCode in 200..299)c.inputStream.bufferedReader().readText() else ""}catch(e:Exception){""}}
+suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
+ val out=StringBuilder()
+ try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
+  val ddg=fetchUrl("https://html.duckduckgo.com/html/?q="+enc)
+  val titles=Regex("result__a[^>]*>(.*?)</a>").findAll(ddg).map{stripHtml(it.groupValues[1])}.toList()
+  val snips=Regex("result__snippet[^>]*>(.*?)</a>").findAll(ddg).map{stripHtml(it.groupValues[1])}.toList()
+  for(i in 0 until minOf(5,titles.size)){out.append("Web: ").append(titles[i]).append(" - ").append(snips.getOrNull(i)?:"").append("\n")}
+ }catch(e:Exception){}
+ try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
+  val wiki=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch="+enc)
+  val arr=org.json.JSONObject(wiki).optJSONObject("query")?.optJSONArray("search")
+  if(arr!=null)for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   out.append("Wikipedia: ").append(o.optString("title")).append(" - ").append(stripHtml(o.optString("snippet"))).append("\n")}
+ }catch(e:Exception){}
+ out.toString().take(4000)}}
+fun recallKnowledge(ctx:Context,q:String):String?{
+ val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
+ val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save")
+ val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
+ if(words.isEmpty())return null
+ var best:String?=null;var bestScore=0
+ for(it in items){val low=it.lowercase();val score=words.count{w->low.contains(w)}
+  if(score>bestScore){bestScore=score;best=it}}
+ val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
+ if(best!=null&&(bestScore>=words.size||(asksMemory&&bestScore>=1))){
+  val a=best.substringAfter(" A: ","");if(a.isNotBlank())return a}
+ return null}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
@@ -444,8 +478,13 @@ class MainActivity:ComponentActivity(){
     val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
-    val r=confirm?:(if(needsDeep)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000),deepSearch)?:(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator. I will answer locally until one returns.") else local)
-    if(needsDeep&&confirm==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r)
+    val recalled=if(confirm==null)recallKnowledge(ctx,t) else null
+    val web=if(needsDeep&&confirm==null&&recalled==null)webSearch(t) else ""
+    val brain=if(needsDeep&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,chat.msgs.toList(),t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch) else null
+    val r=confirm?:recalled?:brain?:(if(web.isNotBlank())"From my own web search:\n"+web.lines().take(4).joinToString("\n"){"\u2022 "+it}
+     else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
+     else local)
+    if(needsDeep&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r)
     if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
