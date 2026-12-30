@@ -55,15 +55,17 @@ data class Reminder(val text:String,val at:Long)
 object BrainLog{var steps=mutableListOf<String>()}
 object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
+ val rawId0=ctx.resources.getIdentifier("zenni_chime","raw",ctx.packageName)
+ if(rawId0!=0)try{val mp=android.media.MediaPlayer.create(ctx,rawId0);mp?.setOnCompletionListener{it.release()};mp?.start()}catch(e:Exception){}
  if(ZenniState.foreground){Toast.makeText(ctx,"$title: $text",Toast.LENGTH_LONG).show();return}
  val nm=ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
- if(Build.VERSION.SDK_INT>=26&&nm.getNotificationChannel("zenni_v4")==null){
-  val ch=NotificationChannel("zenni_v4","Zenni",NotificationManager.IMPORTANCE_HIGH)
+ if(Build.VERSION.SDK_INT>=26){try{nm.deleteNotificationChannel("zenni_v4")}catch(e:Exception){};if(nm.getNotificationChannel("zenni_v5")==null){
+  val ch=NotificationChannel("zenni_v5","Zenni",NotificationManager.IMPORTANCE_HIGH)
   val rawId=ctx.resources.getIdentifier("zenni_chime","raw",ctx.packageName)
   val soundUri=if(rawId!=0)android.net.Uri.parse("android.resource://"+ctx.packageName+"/"+rawId) else android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
   ch.setSound(soundUri,android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-  nm.createNotificationChannel(ch)}
- @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v4") else android.app.Notification.Builder(ctx)
+  nm.createNotificationChannel(ch)}}
+ @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v5") else android.app.Notification.Builder(ctx)
  val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
@@ -282,11 +284,13 @@ suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
  out.toString().take(4000)}}
 fun recallKnowledge(ctx:Context,q:String):String?{
  val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
- val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save")
+ val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
  if(words.isEmpty())return null
  var best:String?=null;var bestScore=0
- for(it in items){val low=it.lowercase();val score=words.count{w->low.contains(w)}
+ for(it in items){val low=it.lowercase();val qpart=low.substringBefore(" a: ")
+  if(words.none{w->qpart.contains(w)})continue
+  val score=words.count{w->low.contains(w)}
   if(score>bestScore){bestScore=score;best=it}}
  val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
  if(best!=null&&(bestScore>=words.size||(asksMemory&&bestScore>=1))){
@@ -308,6 +312,10 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
  val again=listOf("Again? I heard you the first time.","Still here. Say the real thing.","That is repeat number ${count+1}. New words now.","I am not going anywhere. Talk.","Okay, greeting received. Next.","You testing me? I pass. Continue.")
  return when{
+  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> "I am Zenni, your personal assistant, Administrator. I answer to you only."
+  m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
+  m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
+  m.contains("prefer to be called")||m.contains("what do you call me") -> "Administrator. That is your name with me on a normal day."
   m in listOf("hi","hello","hey","heloo","helo","what's up","whats up","yo") -> if(count<greet.size) greet[count] else again[(count-greet.size)%again.size]
   m in listOf("no","nope","nah") -> listOf("No means no. Moving on.","Understood. Dropped.","Fine. Next thing.")[count%3]
   m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
@@ -488,7 +496,14 @@ class MainActivity:ComponentActivity(){
    confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabelSec(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
-    val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val profile=ctx.getSharedPreferences("zenni_profile",Context.MODE_PRIVATE)
+    val nameMatch=Regex("(?i)my real name is ([a-z ]+?)( but| and|\.|$)").find(t)
+    if(nameMatch!=null)profile.edit().putString("realName",nameMatch.groupValues[1].trim().split(" ").joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}).apply()
+    val profileAnswer=when{
+     t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
+     nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
+     else->null}
+    val local=profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val needsDeep=deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
     val steps=mutableListOf<String>()
@@ -508,11 +523,12 @@ class MainActivity:ComponentActivity(){
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
-    val r=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
+    val rawR=confirm?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank())local+"\n\nPaste your 3 API keys in Settings and I will answer for real." else "All 3 keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
+    val r=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     if(needsDeep&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r+" "+web);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
-    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=(brain!=null||web.isNotBlank())&&confirm==null,steps=steps.joinToString("\n")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
