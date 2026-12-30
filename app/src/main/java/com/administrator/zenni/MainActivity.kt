@@ -39,6 +39,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
+import java.net.HttpURLConnection
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
@@ -188,6 +192,43 @@ val Gold=Color(0xFFA78BFA); val GoldLight=Color(0xFFC4B5FD)
 val Bg=Color(0xFF24124A); val Panel=Color(0xFF422A7D); val Panel2=Color(0xFF4A2E8C)
 val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
 val LightBg=Color(0xFFB3A1D6); val LightPanel=Color(0xFFC2B2E0)
+
+suspend fun deepBrain(key:String,history:List<Msg>,ask:String):String?{
+ if(key.isBlank())return null
+ return withContext(Dispatchers.IO){
+  try{
+   val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler, no long lectures unless asked. If the ask is one word, give dictionary meaning, type (noun/verb/etc), and one short example. If unsure, say so plainly."
+   val contents=org.json.JSONArray()
+   for(m in history.takeLast(12)){if(m.pastedWords>0)continue
+    contents.put(org.json.JSONObject().put("role",if(m.user)"user" else "model")
+     .put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",m.text.take(4000)))))}
+   if(contents.length()==0||history.lastOrNull()?.text!=ask)
+    contents.put(org.json.JSONObject().put("role","user").put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",ask.take(8000)))))
+   val body=org.json.JSONObject()
+    .put("systemInstruction",org.json.JSONObject().put("parts",org.json.JSONArray().put(org.json.JSONObject().put("text",sys))))
+    .put("contents",contents)
+    .put("generationConfig",org.json.JSONObject().put("temperature",0.7).put("maxOutputTokens",1024))
+   val url=URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="+key.trim())
+   val con=url.openConnection() as HttpURLConnection
+   con.requestMethod="POST";con.doOutput=true;con.connectTimeout=20000;con.readTimeout=45000
+   con.setRequestProperty("Content-Type","application/json")
+   con.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+   val code=con.responseCode
+   val text=(if(code in 200..299)con.inputStream else con.errorStream)?.bufferedReader()?.readText()?:""
+   if(code !in 200..299){
+    val msg=try{org.json.JSONObject(text).getJSONObject("error").optString("message")}catch(e:Exception){""}
+    return@withContext "Deep brain failed ($code). "+(if(msg.isNotBlank())msg.take(220) else "Check your API key and data, Administrator.")
+   }
+   val parts=org.json.JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
+    ?.optJSONObject("content")?.optJSONArray("parts")
+   val out=StringBuilder()
+   if(parts!=null)for(i in 0 until parts.length())out.append(parts.optJSONObject(i)?.optString("text")?:"")
+   out.toString().trim().ifEmpty{null}
+  }catch(e:Exception){
+   "Deep brain could not reach the internet. Check data and try again, Administrator."
+  }
+ }
+}
 
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?')
@@ -371,7 +412,10 @@ class MainActivity:ComponentActivity(){
    confirm="Done. I will remind you to ${remIn.groupValues[1].trim()} at ${clockLabelSec(at)}."+(if(amtRaw==null||amtRaw>10000L)" That number was too large, so I capped it at 10000." else "")+" It will come as a notification, not in this chat."}
   pending++;pendingChats.add(chat.id)
   val gen=replyGen[chat.id]?:0;val genChat=chat.id;scope.launch{delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000);delay(550)
-   val r=confirm?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0);if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=r.startsWith("That needs my Deep")));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    val local=reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val needsDeep=local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")
+    val r=confirm?:(if(needsDeep)deepBrain(apiKey,chat.msgs.toList(),t)?:(if(apiKey.isBlank())local+"\n\nPaste your Gemini API key in Settings and I will answer for real." else local) else local)
+    if(gen==(replyGen[genChat]?:0))chat.msgs.add(Msg(r,false,deep=needsDeep&&confirm==null));pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
