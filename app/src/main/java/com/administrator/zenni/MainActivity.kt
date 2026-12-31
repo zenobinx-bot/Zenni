@@ -278,10 +278,8 @@ fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
  val entry="Q: [chat:"+chatId+"] "+q.take(200)+" A: "+a.replace(Regex("\s+")," ").take(6000)
- val items=(listOf(entry)+old.split("
-").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(40)
- p.edit().putString("items",items.joinToString("
-")).apply()
+ val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(40)
+ p.edit().putString("items",items.joinToString("\n")).apply()
  // Split into parts: each numbered/lettered section and each bullet point stored separately
  val partsPrefs=ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE)
  val arr=try{org.json.JSONArray(partsPrefs.getString("parts","[]"))}catch(e:Exception){org.json.JSONArray()}
@@ -309,10 +307,8 @@ fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.
      val cut=if(dash>0)dash else dash2
      if(cut>2){val pt=point.substring(0,cut).trim();val pb=point.substring(cut+3).trim()
        val o=org.json.JSONObject();o.put("topic",topic+" "+curTitle);o.put("chat",chatId);o.put("part",curPart);o.put("title",pt.take(160));o.put("body",pb.take(1500));arr.put(o)}
-     curBody.append(line).append("
-")}
-   else->curBody.append(line).append("
-")}}
+     curBody.append(line).append("\n")}
+   else->curBody.append(line).append("\n")}}
  flush()
  if(curTitle.isBlank()){val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part","");o.put("title",q.take(160));o.put("body",clean.take(3000));arr.put(o)}
  while(arr.length()>300)arr.remove(0)
@@ -369,12 +365,10 @@ fun recallKnowledge(ctx:Context,q:String):String?{
    if(score>bestScore){bestScore=score;best=o}}
   if(best!=null&&(bestScore>=6||(partRef!=null&&bestScore>=6))){
    val t=best.optString("title");val b=best.optString("body")
-   return if(b.startsWith(t.take(30)))b else t+"
-"+b}
+   return if(b.startsWith(t.take(30)))b else t+"\n"+b}
  }catch(e:Exception){}
  if(words.isEmpty())return null
- val items=loadKnowledge(ctx).split("
-").filter{it.isNotBlank()};if(items.isEmpty())return null
+ val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
  var best:String?=null;var bestScore=0
  for(it in items){val low=it.lowercase();val qpart=low.substringBefore(" a: ")
   if(words.none{w->qpart.contains(w)||low.contains(w)})continue
