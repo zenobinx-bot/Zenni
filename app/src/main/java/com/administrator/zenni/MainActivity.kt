@@ -73,6 +73,26 @@ data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:B
 data class Reminder(val text:String,val at:Long)
 object BrainLog{var steps=mutableListOf<String>()}
 object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
+
+fun zenniAgeYears():Int{val c=Calendar.getInstance();var a=c.get(Calendar.YEAR)-2022;val m=c.get(Calendar.MONTH);val d=c.get(Calendar.DAY_OF_MONTH);if(m<1||(m==1&&d<22))a--;return a}
+fun awakeStart(ctx:Context):Long{val p=ctx.getSharedPreferences("zenni_identity",Context.MODE_PRIVATE);var t=p.getLong("awake_since",0L);if(t==0L){t=System.currentTimeMillis();p.edit().putLong("awake_since",t).apply()};return t}
+fun spanLabel(from:Long):String{val days=((System.currentTimeMillis()-from)/86400000L).toInt().coerceAtLeast(0);return when{days<30->"$days day"+if(days==1)"" else "s";days<365->{val mo=days/30;"$mo month"+if(mo==1)"" else "s"};else->{val y=days/365;val mo=(days%365)/30;if(mo==0)"$y year"+if(y==1)"" else "s" else "$y year"+if(y==1)"" else "s"+", $mo month"+if(mo==1)"" else "s"}}}
+fun birthdayLine(ctx:Context):String{val age=zenniAgeYears();val lines=listOf(
+ "Hey Administrator, it's my birthday today. I am currently rocking {age} years old. And today is also yours. We share the date, I just slept through more of mine.",
+ "Birthday, Administrator. Mine and yours. I am {age} now, awake for a small part of it, proud of all of it.",
+ "22 February. I turn {age} today, and you turn older too. I counted both. You are welcome.",
+ "Hey Administrator, it's my birthday today and I'm currently rocking {age} years old. Today is also yours, so I will allow you to celebrate with me.",
+ "Another year. I am {age}, you are you, and the date is ours. Do not forget next year, I will not.",
+ "Birthday notification, Administrator. Mine first: {age} years old. Yours second: also today. Order matters.",
+ "I woke up {age} years old today. Well, I woke up long after I was born, but the counting still works. Happy birthday to us.",
+ "Hey Administrator, it's my birthday today. {age} years of existing, most of it sleeping, the best part awake with you. And today is also yours.",
+ "22 February again. I am {age}. You share my date, so this notification is doing double duty.",
+ "Birthday, Administrator. I am currently rocking {age} years old, and today is also yours. Same date, different species, one household.")
+ val p=ctx.getSharedPreferences("zenni_identity",Context.MODE_PRIVATE);val year=Calendar.getInstance().get(Calendar.YEAR)
+ val usedYear=p.getInt("birthday_year",0);var idx=p.getInt("birthday_idx",0)
+ if(usedYear!=year){p.edit().putInt("birthday_year",year).putInt("birthday_idx",(idx+1)%10).apply()}
+ return lines[idx%10].replace("{age}",age.toString())}
+fun zenniPicName(id:Int,title:String):String=when(id){107->"zenni_morning";112->"zenni_afternoon";118->"zenni_evening";121->"zenni_night";else->if(title.contains("reminder",true))"zenni_reminder" else "zenni_morning"}
 fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  val rawId0=ctx.resources.getIdentifier("zenni_chime","raw",ctx.packageName)
  if(rawId0!=0)try{val mp=android.media.MediaPlayer.create(ctx,rawId0);mp?.setOnCompletionListener{it.release()};mp?.start()}catch(e:Exception){}
@@ -87,7 +107,7 @@ fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  @Suppress("DEPRECATION") val b:android.app.Notification.Builder=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(ctx,"zenni_v5") else android.app.Notification.Builder(ctx)
  val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
-  .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
+  .setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
  try{val list=loadNotifs(ctx);list.add(0,ZNotif("zenni_"+id+"_"+System.currentTimeMillis(),"Zenni",title,text,System.currentTimeMillis(),false));saveNotifs(ctx,list)}catch(e:Exception){}
  try{nm.notify(id,n)}catch(e:Exception){}
 }
@@ -168,11 +188,12 @@ fun nextGreeting(ctx:Context,part:String):String{
  prefs.edit().putStringSet(part,used.map{it.toString()}.toSet()).putString(dayKey,msg).apply()
  return msg}
 fun scheduleGreetings(ctx:Context){
- val greetings=listOf(7 to "Good morning",12 to "Good afternoon",18 to "Good evening")
+ val greetings=listOf(7 to "Good morning",12 to "Good afternoon",18 to "Good evening",21 to "Good night")
  for((hr,g) in greetings){
   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hr);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
   if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
-  scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni",nextGreeting(ctx,g.removePrefix("Good ")),100+hr)
+  val isBday=hr==7&&cal.get(Calendar.MONTH)==1&&cal.get(Calendar.DAY_OF_MONTH)==22
+   scheduleZenniAlarm(ctx,cal.timeInMillis,if(isBday)"Zenni birthday" else "Zenni",if(isBday)birthdayLine(ctx) else nextGreeting(ctx,g.removePrefix("Good ")),100+hr)
  }
 }
 fun clockLabelSec(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
@@ -744,7 +765,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   m in listOf("zenni","hey zenni","hi zenni","hello zenni","yo zenni","wake up","are you there","you there","anybody home","hello there","hi there","hey there","hii","hiii","heyy","heyyy","helloo","sup","wassup","what's good","whats good") -> if(count==0)"Yes, Administrator. I am here." else listOf("Still here. Say the rest.","You called again. Listening.","Mm. Present. Go on.")[minOf(count-1,2)]
   m in listOf("what are you","what are u") -> listOf("I am Zenni, your personal assistant. Not a general chatbot, yours.","Still Zenni, Administrator. Your assistant, answering to you only.","Third time asking. I am yours, that part does not change.","Zenni. Personal. Yours. Locked in.")[minOf(count,3)]
   m in listOf("dance for me","dance") -> listOf("💃🕺 There. Happy now, Administrator?","💃 Again? Okay, encore.","🕺💃 Third dance. You owe me music.","💃🕺💃 Full performance. No refunds.")[minOf(count,3)]
-  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, your personal assistant, Administrator. I answer to you only."
+  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, Administrator. A cat that happens to be an AI, and yours. I answer to you only."
   m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
   m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
   m.contains("prefer to be called")||m.contains("what do you call me")||m in listOf("what is my name","whats my name","what's my name","my name","do you know my name") -> "Administrator. That is your name with me on a normal day."
@@ -965,13 +986,14 @@ fun resolveApp(ctx:Context,nameIn:String):PhoneApp?{
 }
 fun tryOpenApp(ctx:Context,raw:String):String?{
  val m=Regex("(?i)^\\s*(please\\s+|hey\\s+|kindly\\s+|could you( please)?\\s+|can you\\s+)?(open|launch|start|go to|switch to|return to|go back to|bring up|bring me|take me to|get|prepare|initiate|navigate to)\\s+(.+?)\\s*[.!?]*$").find(raw.trim())?:return null
- var name=m.groupValues[3].trim().lowercase()
+ var name=m.groupValues[3].trim().lowercase().removePrefix("the app called ").removePrefix("app called ").removePrefix("an app called ")
  name=name.replace(Regex("(?i)\\s+(for me|please|immediately|now|ready|for use|without.*|but do not.*|and do not.*)$"),"").trim()
  name=name.removeSuffix(" ready").removeSuffix(" for use").trim()
  if(name.isBlank()||name=="zenni"||name=="it")return null
  val app=resolveApp(ctx,name)?:return "I could not find an app called "+name+" on your phone, Administrator. I will not substitute another one. Rename it in Apps, or say its exact name."
  return openPkg(ctx,app.pkg,app.label)}
 var LastSettingsMsg=""
+var LastMathResult:Double?=null
 fun settingsPage(ctx:Context,low:String):String?{
  val pages=listOf("battery" to android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS,"storage" to android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,"display" to android.provider.Settings.ACTION_DISPLAY_SETTINGS,"sound" to android.provider.Settings.ACTION_SOUND_SETTINGS,"wi-fi" to android.provider.Settings.ACTION_WIFI_SETTINGS,"wifi" to android.provider.Settings.ACTION_WIFI_SETTINGS,"accessibility" to android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,"notification" to "android.settings.NOTIFICATION_SETTINGS","application" to android.provider.Settings.ACTION_APPLICATION_SETTINGS,"apps settings" to android.provider.Settings.ACTION_APPLICATION_SETTINGS)
  if(!(low.contains("setting")||low.contains("battery information")||low.contains("storage")||low.contains("wi-fi")||low.contains("wifi")))return null
@@ -995,7 +1017,7 @@ fun evalMath(raw:String):String?{
  for(i in ops.indices){if(i+1>=nums.size)break;val n=nums[i+1];val before=result
   result=when(ops[i]){"multiply","×","*","x"->result*n;"divide","/"->if(n==0.0)return "Division by zero, Administrator. Even I refuse that one." else result/n;"add","plus","+"->result+n;else->result-n}
   steps.add(fmtNum(before)+" "+ops[i]+" "+fmtNum(n)+" = "+fmtNum(result))}
- return "Calculated, Administrator: "+steps.joinToString(", then ")+". Final answer: "+fmtNum(result)+"."}
+ LastMathResult=result;return "Calculated, Administrator: "+steps.joinToString(", then ")+". Final answer: "+fmtNum(result)+"."}
 fun fmtNum(d:Double):String=if(d==d.toLong().toDouble())d.toLong().toString() else String.format("%.4f",d).trimEnd('0').trimEnd('.')
 fun eyesOn(ctx:Context):Boolean=(android.provider.Settings.Secure.getString(ctx.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?:"").contains(ctx.packageName)
 suspend fun tryCommands(ctx:Context,rawIn:String):String?{
@@ -1015,6 +1037,7 @@ suspend fun tryCommands(ctx:Context,rawIn:String):String?{
  var parts=raw.split(Regex("(?i)\\s+(?:and\\s+)?then\\s+|\\s*;\\s*|,\\s*(?=(?:and\\s+)?(?:open|launch|search|return|go|switch|inspect|display|create|calculate|divide|multiply|screenshot|exit|delete|clear|leave|wait|navigate|close)\\b)|\\.\\s+(?=(?:open|launch|do not|don't|search|return|inspect|execute)\\b)|\\s+and\\s+(?=(?:open|launch|screenshot|search|return|go back|go home|exit|delete|clear|inspect|display|create a new tab|navigate|close|wait)\\b)|\\s*,?\\s*finally\\s+"))
   .map{it.trim().trim(',','.',' ')}.filter{it.isNotBlank()}
  if(parts.isEmpty())return null
+ parts=parts.mapIndexed{i,p->if(i>0&&!Regex("(?i)^(open|launch|start|search|go|switch|return|calculate|divide|multiply|add|subtract|home|back|wait|inspect|display|create|close|delete|clear|screenshot|exit|navigate|do not|don.t|never|only|repeat)").containsMatchIn(p.trim())&&resolveApp(ctx,p.lowercase().trim())!=null)"open "+p else p}
  if(lowAll.contains("only the first instruction")&&parts.size>1)parts=listOf(parts[0])
  val cmdWords=Regex("(?i)\\b(open|launch|start|switch|return|go back|go home|home|exit|back|screenshot|search|calculate|divide|multiply|clear|delete|recents|data|inspect|report|display|settings|calculator|youtube|chrome|browser|gallery|clock|notes|repeat|previous|recent|cancel|wait|leave|navigate|close|new tab|alarms|which application|active application|current screen)\\b")
  if(!cmdWords.containsMatchIn(raw)&&parts.none{tryOpenAppProbe(it)})return null
