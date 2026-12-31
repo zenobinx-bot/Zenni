@@ -927,9 +927,9 @@ fun notifAccessOn(ctx:Context):Boolean{
  val flat=android.provider.Settings.Secure.getString(ctx.contentResolver,"enabled_notification_listeners")?:""
  return flat.contains(ctx.packageName)}
 
-fun aliasPrefs(ctx:Context)=ctx.getSharedPreferences("zenni_aliases",Context.MODE_PRIVATE)
-fun aliasesFor(ctx:Context,pkg:String):List<String>=(aliasPrefs(ctx).getString(pkg,"")?:"").split("\n").filter{it.isNotBlank()}
-fun allAliases(ctx:Context):Map<String,String>{val m=mutableMapOf<String,String>();for((pkg,v) in aliasPrefs(ctx).all){(v as? String)?.split("\n")?.forEach{if(it.isNotBlank())m[it.lowercase()]=pkg}};return m}
+fun aliasPrefs(ctx:Context):android.content.SharedPreferences{return ctx.getSharedPreferences("zenni_aliases",Context.MODE_PRIVATE)}
+fun aliasesFor(ctx:Context,pkg:String):List<String>{val raw=aliasPrefs(ctx).getString(pkg,"")?:"";return raw.split("\n").filter{it.isNotBlank()}}
+fun allAliases(ctx:Context):Map<String,String>{val m=mutableMapOf<String,String>();for((pkg,v) in aliasPrefs(ctx).all){val str=v as? String;if(str!=null){for(a in str.split("\n")){if(a.isNotBlank())m[a.lowercase()]=pkg}}};return m}
 data class PhoneApp(val label:String,val pkg:String)
 fun launchableApps(ctx:Context):List<PhoneApp>{return try{
  val list=ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
