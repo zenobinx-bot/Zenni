@@ -88,6 +88,7 @@ fun notifyZenni(ctx:Context,title:String,text:String,id:Int){
  val n=b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(text)
   .setContentIntent(android.app.PendingIntent.getActivity(ctx,id,android.content.Intent(ctx,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
   .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setPriority(android.app.Notification.PRIORITY_HIGH).setCategory(android.app.Notification.CATEGORY_REMINDER).setVisibility(android.app.Notification.VISIBILITY_PUBLIC).build()
+ try{val list=loadNotifs(ctx);list.add(0,ZNotif("zenni_"+id+"_"+System.currentTimeMillis(),"Zenni",title,text,System.currentTimeMillis(),false));saveNotifs(ctx,list)}catch(e:Exception){}
  try{nm.notify(id,n)}catch(e:Exception){}
 }
 class ZenniAlarmReceiver:BroadcastReceiver(){
@@ -901,12 +902,13 @@ fun loadNotifs(ctx:Context):MutableList<ZNotif>{
  val out=mutableListOf<ZNotif>()
  raw.split("\n").filter{it.isNotBlank()}.forEach{line->
   val p=line.split("\u0001");if(p.size>=6)out.add(ZNotif(p[0],p[1],p[2],p[3],p[4].toLongOrNull()?:0L,p[5]=="1"))}
- return out}
+ return out.filter{it.app.equals("Zenni",true)}.sortedByDescending{it.at}.toMutableList()}
 fun saveNotifs(ctx:Context,list:List<ZNotif>){
  val raw=list.take(120).joinToString("\n"){listOf(it.key,it.app,it.title,it.text,it.at.toString(),if(it.seen)"1" else "0").joinToString("\u0001"){x->x.replace("\n"," ").replace("\u0001"," ")}}
  ctx.getSharedPreferences("zenni_notifs",Context.MODE_PRIVATE).edit().putString("list",raw).apply()}
 fun addNotif(ctx:Context,sbn:StatusBarNotification){
- if(sbn.packageName==ctx.packageName)return
+ return // only Zenni own messages, recorded directly in notifyZenni
+ if(sbn.packageName!=ctx.packageName)return
  val ex=sbn.notification.extras
  val title=ex.getCharSequence("android.title")?.toString()?:""
  val text=(ex.getCharSequence("android.bigText")?:ex.getCharSequence("android.text"))?.toString()?:""
@@ -923,6 +925,25 @@ class ZenniNotifListener:NotificationListenerService(){
 fun notifAccessOn(ctx:Context):Boolean{
  val flat=android.provider.Settings.Secure.getString(ctx.contentResolver,"enabled_notification_listeners")?:""
  return flat.contains(ctx.packageName)}
+fun tryOpenApp(ctx:Context,raw:String):String?{
+ val m=Regex("(?i)^\\s*(please\\s+)?(open|launch|start|go to)\\s+(.+?)\\s*[.!?]*$").find(raw.trim())?:return null
+ var name=m.groupValues[3].trim().lowercase().removeSuffix(" app").trim()
+ if(name.isBlank()||name=="zenni")return null
+ val known=mapOf("whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","camera" to "com.android.camera","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps")
+ var pkg=known[name]
+ if(pkg==null){try{
+  val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+  val apps=ctx.packageManager.queryIntentActivities(intent,0)
+  val hit=apps.firstOrNull{it.loadLabel(ctx.packageManager).toString().equals(name,true)}
+    ?:apps.firstOrNull{it.loadLabel(ctx.packageManager).toString().lowercase().contains(name)}
+  if(hit!=null){pkg=hit.activityInfo.packageName;name=hit.loadLabel(ctx.packageManager).toString()}
+ }catch(e:Exception){}}
+ if(pkg==null)return "I could not find an app called "+name+" on your phone, Administrator. Say its exact name as it shows under its icon."
+ val launch=ctx.packageManager.getLaunchIntentForPackage(pkg)
+ if(launch==null)return "I found "+name+", Administrator, but Android will not let me open it from here."
+ launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+ return try{ctx.startActivity(launch);"Opening "+name.replaceFirstChar{it.uppercase()}+", Administrator."}catch(e:Exception){"I tried to open "+name+", Administrator, but the phone refused."}
+}
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
@@ -1077,7 +1098,7 @@ class MainActivity:ComponentActivity(){
      t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
-    val local=profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val local=tryOpenApp(ctx,typed.ifEmpty{t})?:profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val conceptAsk=Regex("^(define|explain|discuss|describe|list|outline|compare|differentiate)\\b").containsMatchIn(t.lowercase().trim())&&t.trim().split(Regex("\\s+")).size>=3
@@ -1346,9 +1367,9 @@ class MainActivity:ComponentActivity(){
      Spacer(Modifier.weight(1f))
      LineIcon("x",fg,Modifier.size(22.dp).clickable{showNotifs=false})}
     Spacer(Modifier.height(6.dp))
-    Text("Seen here only clears Zenni's side. Your top bar stays untouched.",color=muted,fontSize=13.sp)
+    Text("Only Zenni's own messages. Seen here only clears my side; your top bar stays untouched.",color=muted,fontSize=13.sp)
     Spacer(Modifier.height(14.dp))
-    if(!notifAccessOn(ctx)){
+    if(false){
      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Gold).clickable{
       try{ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))}catch(e:Exception){
        try{ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}catch(e2:Exception){}}}.padding(16.dp),contentAlignment=Alignment.Center){
@@ -1356,7 +1377,7 @@ class MainActivity:ComponentActivity(){
      Spacer(Modifier.height(10.dp))
      Text("One time only. Without it Android will not let her read your notifications to list them.",color=muted,fontSize=13.sp)
     }else if(notifs.isEmpty()){
-     Text("Nothing here yet, Administrator. New notifications will appear in this list.",color=muted,modifier=Modifier.padding(vertical=18.dp))
+     Text("Nothing here yet, Administrator. Only my own messages appear here: greetings, reminders and alarms. Nothing from other apps.",color=muted,modifier=Modifier.padding(vertical=18.dp))
     }else{
      Row(verticalAlignment=Alignment.CenterVertically){
       val allSel=notifs.isNotEmpty()&&notifSel.size>=notifs.size
@@ -1369,8 +1390,14 @@ class MainActivity:ComponentActivity(){
       Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if(notifSel.isEmpty())Panel2 else Color(0xFF1E7A3C)).clickable{
        if(notifSel.isNotEmpty()){
         val list=loadNotifs(ctx);list.forEach{if(it.key in notifSel)it.seen=true};saveNotifs(ctx,list)
-        notifSel.clear();notifTick++}}.padding(horizontal=18.dp,vertical=10.dp)){
-       Text("SEEN",color=if(notifSel.isEmpty())muted else Color.White,fontWeight=FontWeight.Bold)}}
+        notifSel.clear();notifTick++}}.padding(horizontal=14.dp,vertical=10.dp)){
+       Text("SEEN",color=if(notifSel.isEmpty())muted else Color.White,fontWeight=FontWeight.Bold)}
+      Spacer(Modifier.width(8.dp))
+      Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if(notifSel.isEmpty())Panel2 else Color(0xFFB3261E)).clickable{
+       if(notifSel.isNotEmpty()){
+        val list=loadNotifs(ctx).filter{it.key !in notifSel}.toMutableList();saveNotifs(ctx,list)
+        notifSel.clear();notifTick++}}.padding(horizontal=14.dp,vertical=10.dp)){
+       Text("DELETE",color=if(notifSel.isEmpty())muted else Color.White,fontWeight=FontWeight.Bold)}}
      Spacer(Modifier.height(12.dp))
      LazyColumn(Modifier.heightIn(max=460.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
       items(notifs,key={it.key}){n->
