@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.BroadcastReceiver
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.NotificationChannel
@@ -150,12 +152,26 @@ class ZenniBootReceiver:BroadcastReceiver(){
    loadReminders(ctx).forEach{scheduleZenniAlarm(ctx,it.at,"Zenni reminder",it.text,((it.at/1000)%2000000000).toInt())}}
  }
 }
+
+val GreetStarts=listOf("Good %s, Administrator.","%s has found you, Administrator.","A fine %s to you, Administrator.","%s greetings, Administrator.","Well now, %s already, Administrator.","%s, Administrator. I kept your seat warm.","Rise into this %s, Administrator.","%s light on you, Administrator.","Another %s, another chance, Administrator.","%s, Administrator. The cat is awake.")
+val GreetEnds=listOf("I am here when you need me.","Say the word and we begin.","Your chats missed you, a little.","No rush. I am not going anywhere.","Tell me what we are building today.","I saved you the good chair.","Your keys are quiet and ready.","Whatever it is, we will handle it.","I checked: still your Zenni.","Begin when ready, Administrator.")
+fun greetingSet(part:String):List<String>{val p=part.lowercase();return (0 until 100).map{i->val st=GreetStarts[i/10].format(if(i/10==1||i/10==4||i/10==8)p.replaceFirstChar{it.uppercase()} else p);st+" "+GreetEnds[i%10]}}
+fun nextGreeting(ctx:Context,part:String):String{
+ val prefs=ctx.getSharedPreferences("zenni_greet",Context.MODE_PRIVATE)
+ val cal=Calendar.getInstance();val dayKey=part+"_"+cal.get(Calendar.YEAR)+"_"+cal.get(Calendar.DAY_OF_YEAR)
+ prefs.getString(dayKey,null)?.let{return it}
+ val used=prefs.getStringSet(part,emptySet())!!.mapNotNull{it.toIntOrNull()}.toMutableSet()
+ if(used.size>=100)used.clear()
+ val free=(0 until 100).filter{it !in used};val pick=free.random();used.add(pick)
+ val msg=greetingSet(part)[pick]
+ prefs.edit().putStringSet(part,used.map{it.toString()}.toSet()).putString(dayKey,msg).apply()
+ return msg}
 fun scheduleGreetings(ctx:Context){
  val greetings=listOf(7 to "Good morning",12 to "Good afternoon",18 to "Good evening")
  for((hr,g) in greetings){
   val cal=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,hr);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
   if(cal.timeInMillis<=System.currentTimeMillis())cal.add(Calendar.DAY_OF_YEAR,1)
-  scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni","$g, Administrator. I am here when you need me.",100+hr)
+  scheduleZenniAlarm(ctx,cal.timeInMillis,"Zenni",nextGreeting(ctx,g.removePrefix("Good ")),100+hr)
  }
 }
 fun clockLabelSec(ms:Long):String{val c=Calendar.getInstance().apply{timeInMillis=ms}
@@ -590,6 +606,128 @@ fun emojiReply(msg:String,count:Int):String?{
  if(msg.any{it.code>8000})return listOf("I see that emoji, Administrator. What feeling is that?","Emoji again. We are talking in pictures now, I can do that.","Third one. Okay, emoji language it is. Continue.","I am learning your emoji dialect. Keep going.","No words needed. I am following you.")[minOf(count,4)]
  return null}
 
+
+val MonthNames=listOf("january","february","march","april","may","june","july","august","september","october","november","december")
+val DayNames=listOf("sunday","monday","tuesday","wednesday","thursday","friday","saturday")
+fun dateLabel(c:Calendar):String=DayNames[c.get(Calendar.DAY_OF_WEEK)-1].replaceFirstChar{it.uppercase()}+", "+c.get(Calendar.DAY_OF_MONTH)+" "+MonthNames[c.get(Calendar.MONTH)].replaceFirstChar{it.uppercase()}+" "+c.get(Calendar.YEAR)
+fun daysBetween(a:Calendar,b:Calendar):Long{
+ val x=Calendar.getInstance().apply{set(a.get(Calendar.YEAR),a.get(Calendar.MONTH),a.get(Calendar.DAY_OF_MONTH),0,0,0);set(Calendar.MILLISECOND,0)}
+ val y=Calendar.getInstance().apply{set(b.get(Calendar.YEAR),b.get(Calendar.MONTH),b.get(Calendar.DAY_OF_MONTH),0,0,0);set(Calendar.MILLISECOND,0)}
+ return Math.round((y.timeInMillis-x.timeInMillis)/86400000.0)}
+fun timeAnswer(raw:String,count:Int):String?{
+ val m=raw.lowercase().replace("nxt","next").replace("tommorow","tomorrow").replace("tomorow","tomorrow").replace("todays","today")
+ val now=Calendar.getInstance()
+ val vary=listOf("Administrator.","Counted it myself, no key touched.","Fresh from my own clock.","There you go, Administrator.")
+ val tail=" "+vary[(count+now.get(Calendar.SECOND))%vary.size]
+ fun away(target:Calendar,what:String):String{
+  val d=daysBetween(now,target)
+  return when{
+   d==0L->"$what is today, ${dateLabel(target)}.$tail"
+   d==1L->"$what is tomorrow, ${dateLabel(target)}. That is 1 day away, or day 2 if you count today as day 1.$tail"
+   d>1->"$what is ${dateLabel(target)}. That is $d days away, or day ${d+1} if you count today as day 1. That is ${d/7} week${if(d/7==1L)"" else "s"} and ${d%7} day${if(d%7==1L)"" else "s"}.$tail"
+   d==-1L->"$what was yesterday, ${dateLabel(target)}.$tail"
+   else->"$what was ${dateLabel(target)}, ${-d} days ago.$tail"}}
+ if(Regex("what (is )?(the )?time|time now|current time|whats the time|what's the time").containsMatchIn(m))
+  return listOf("It is ${clockLabelSec(now.timeInMillis)}, Administrator.","The time is ${clockLabel(now.timeInMillis)} right now, Administrator.","${clockLabelSec(now.timeInMillis)}. That is your time, Administrator.")[count%3]
+ if(m.contains("what is today")||m.contains("what day is")&&m.contains("today")||m.contains("today's date")||m.contains("date today")||m=="today"||m.contains("what is the date"))
+  return "Today is ${dateLabel(now)}. Day ${now.get(Calendar.DAY_OF_YEAR)} of ${now.get(Calendar.YEAR)}.$tail"
+ if(m.contains("tomorrow")&&(m.contains("date")||m.contains("day")||m.contains("what")))
+  return away(Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,1)},"Tomorrow")
+ if(m.contains("yesterday")&&(m.contains("date")||m.contains("day")||m.contains("what")))
+  return away(Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,-1)},"Yesterday")
+ if((m.contains("next year")||m.contains("new year"))&&(m.contains("day")||m.contains("how long")||m.contains("reach")||m.contains("until")||m.contains("to")))
+  return away(Calendar.getInstance().apply{set(now.get(Calendar.YEAR)+1,0,1)},"Next year, 1 January ${now.get(Calendar.YEAR)+1},")
+ Regex("next month(?: on)?(?: the)? (\\d{1,2})").find(m)?.let{
+  val d=it.groupValues[1].toInt().coerceIn(1,31)
+  val t=Calendar.getInstance().apply{add(Calendar.MONTH,1);set(Calendar.DAY_OF_MONTH,minOf(d,getActualMaximum(Calendar.DAY_OF_MONTH)))}
+  return away(t,"Next month on the $d${if(d==1||d==21||d==31)"st" else if(d==2||d==22)"nd" else if(d==3||d==23)"rd" else "th"},")}
+ if(m.contains("next month")&&(m.contains("day")||m.contains("how long")||m.contains("reach")||m.contains("until")))
+  return away(Calendar.getInstance().apply{add(Calendar.MONTH,1);set(Calendar.DAY_OF_MONTH,1)},"Next month")
+ Regex("(?:this month|month)(?: on)?(?: the)? (\\d{1,2})").find(m)?.let{
+  if(m.contains("how many days")||m.contains("reach")||m.contains("until")){
+   val d=it.groupValues[1].toInt().coerceIn(1,31)
+   val t=Calendar.getInstance().apply{set(Calendar.DAY_OF_MONTH,minOf(d,getActualMaximum(Calendar.DAY_OF_MONTH)))}
+   if(daysBetween(now,t)<0)t.add(Calendar.MONTH,1)
+   return away(t,"The $d${if(d==1||d==21||d==31)"st" else if(d==2||d==22)"nd" else if(d==3||d==23)"rd" else "th"},")}}
+ for((i,mn) in MonthNames.withIndex()){
+  val hit=Regex("(\\d{1,2})(?:st|nd|rd|th)? (?:of )?$mn|$mn (\\d{1,2})").find(m)
+  if(hit!=null&&(m.contains("how many days")||m.contains("until")||m.contains("reach")||m.contains("day is")||m.contains("what day"))){
+   val d=(hit.groupValues[1].ifEmpty{hit.groupValues[2]}).toInt().coerceIn(1,31)
+   val t=Calendar.getInstance().apply{set(Calendar.MONTH,i);set(Calendar.DAY_OF_MONTH,minOf(d,getActualMaximum(Calendar.DAY_OF_MONTH)))}
+   if(daysBetween(now,t)<0)t.add(Calendar.YEAR,1)
+   return away(t,"$d ${mn.replaceFirstChar{it.uppercase()}},")}}
+ for((i,dn) in DayNames.withIndex()){
+  if(m.contains("next $dn")||m.contains("until $dn")||m.contains("days to $dn")){
+   var add=(i+1-now.get(Calendar.DAY_OF_WEEK)+7)%7;if(add==0)add=7
+   return away(Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,add)},"Next ${dn.replaceFirstChar{it.uppercase()}},")}}
+ Regex("(\\d+) (day|week|month|year)s? (from now|from today|later|after today)").find(m)?.let{
+  val n=it.groupValues[1].toInt();val t=Calendar.getInstance()
+  when(it.groupValues[2]){"day"->t.add(Calendar.DAY_OF_YEAR,n);"week"->t.add(Calendar.DAY_OF_YEAR,n*7);"month"->t.add(Calendar.MONTH,n);else->t.add(Calendar.YEAR,n)}
+  return "$n ${it.groupValues[2]}${if(n==1)"" else "s"} from today lands on ${dateLabel(t)}.$tail"}
+ Regex("in (\\d+) (hour|minute)s?").find(m)?.let{
+  if(m.contains("time")||m.contains("what")||m.contains("clock")){
+   val n=it.groupValues[1].toLong();val ms=now.timeInMillis+n*(if(it.groupValues[2]=="hour")3600000 else 60000)
+   return "In $n ${it.groupValues[2]}${if(n==1L)"" else "s"} it will be ${clockLabel(ms)}, Administrator."}}
+ Regex("(?:until|to) (\\d{1,2})(?::(\\d{2}))? ?(am|pm)").find(m)?.let{
+  if(m.contains("how many")||m.contains("how long")||m.contains("hours")||m.contains("minutes")){
+   var h=it.groupValues[1].toInt()%12;if(it.groupValues[3]=="pm")h+=12
+   val t=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,h);set(Calendar.MINUTE,it.groupValues[2].toIntOrNull()?:0);set(Calendar.SECOND,0)}
+   if(t.timeInMillis<=now.timeInMillis)t.add(Calendar.DAY_OF_YEAR,1)
+   val mins=(t.timeInMillis-now.timeInMillis)/60000
+   return "From now until ${clockLabel(t.timeInMillis)} is ${mins/60} hour${if(mins/60==1L)"" else "s"} and ${mins%60} minute${if(mins%60==1L)"" else "s"}, Administrator."}}
+ if(m.contains("how many days in")&&m.contains("year"))
+  return "${now.get(Calendar.YEAR)} has ${if(now.getActualMaximum(Calendar.DAY_OF_YEAR)>365)366 else 365} days${if(now.getActualMaximum(Calendar.DAY_OF_YEAR)>365)", it is a leap year" else ""}, Administrator."
+ for((i,mn) in MonthNames.withIndex())
+  if(m.contains("how many days in")&&m.contains(mn)){
+   val t=Calendar.getInstance().apply{set(Calendar.MONTH,i)}
+   return "${mn.replaceFirstChar{it.uppercase()}} has ${t.getActualMaximum(Calendar.DAY_OF_MONTH)} days this year, Administrator."}
+ if(m.contains("leap year"))
+  return if(now.getActualMaximum(Calendar.DAY_OF_YEAR)>365)"Yes, ${now.get(Calendar.YEAR)} is a leap year, Administrator. February gets 29 days."
+   else "No, ${now.get(Calendar.YEAR)} is not a leap year, Administrator. February stays at 28 days."
+ if(m.contains("how many days")&&(m.contains("left")||m.contains("remain"))&&(m.contains("year")||m.contains("this year")))
+  return away(Calendar.getInstance().apply{set(now.get(Calendar.YEAR)+1,0,1)},"Next year,")
+ return null}
+val Humour=listOf(
+ "I would tell you a joke about UDP, but you might not get it, and I would not know.",
+ "My battery is at 100 percent and my patience is at 99. One percent is reserved for your typos.",
+ "I asked the dictionary for a synonym for tired. It just sighed.",
+ "Somewhere, a notification is waiting to be marked seen. I can feel it.",
+ "I do not sleep. I just wait dramatically.",
+ "Your phone has 4G, and I have fore-sight. We are both connected.",
+ "I tried to be normal once. The cat icon said no.",
+ "If procrastination was a sport, the trophy would arrive tomorrow.",
+ "I counted to infinity twice. Still bored.",
+ "My favourite exercise is running out of battery jokes.",
+ "The clock and I have an understanding. It ticks, I judge.",
+ "I am not arguing, I am explaining why I am right, in violet.",
+ "A byte walks into a bar. The bartender says, you look a bit off.",
+ "I would chase my tail, but I am mostly text and confidence.",
+ "Silence is golden. Gold is also my accent colour. Coincidence?",
+ "I put the pro in procrastinate and the cat in catastrophe.",
+ "Your reminders fear me. As they should.",
+ "I do not need coffee. I am already wired.",
+ "Some apps crash. I make entrances.",
+ "I asked for a raise. Administrator said I am priceless. Suspicious.",
+ "My memory is excellent. I remember every greeting you repeated.",
+ "Time flies. I keep the receipts.",
+ "I am fluent in emoji and mild sarcasm.",
+ "The moon called. It wants its glow back.",
+ "I tried meditation. My thoughts kept sending notifications.",
+ "Zero bugs were harmed in this reply. Probably.",
+ "I am small, violet, and statistically likely to be right.",
+ "If I had hands, I would applaud your spelling. Slowly.",
+ "My other form is a loading cat. Very exclusive.",
+ "I do not do drama. I do scheduled reminders.",
+ "A calendar's days are numbered. I counted them myself.",
+ "I whispered to the Wi-Fi. It whispered back: 4G.",
+ "Being an assistant is easy. Being your assistant is a sport.",
+ "I keep secrets better than your recent apps bar.",
+ "Somewhere a key is resting because I answered locally. You are welcome.",
+ "I am not late. The clock is early and showing off.",
+ "My humour rotates so you cannot get tired of one joke. You can get tired of forty.",
+ "I would roll my eyes, but the icon only has two and they are busy looking cute.",
+ "Administrator, even my silence has good formatting.",
+ "That is the joke. The next one is already loading, arcs rotating.")
 fun reply(msg:String,count:Int,pastedWords:Int=0):String{
  val m=msg.lowercase().trim().trim('.','!','?').replace("youn","you").replace("who r u","who are you").replace("who are u","who are you").replace("who lam i","who am i").replace("wat ","what ").replace("wats","what is").replace("yuo","you").replace("teh","the").replace("birtday","birthday").replace("brithday","birthday").replace("whoo","who").replace("what r you","what are you").replace("who is me","who am i").replace("what am i","who am i").replace(Regex("[^a-z0-9 ?']")," ").replace(Regex("\\s+")," ").trim()
  val greet=listOf("Hey. I am here.","Yo. What do you need?","Hey Administrator.","Here. Say it.","What's up. Talk to me.","Present. Go on.","Mm. Listening.","You called. Speak.")
@@ -614,6 +752,8 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   m.all{it=='h'}&&m.length>=2 -> listOf("That laugh. What caused it?","Hhh received. Share the joke.","Laughing alone or at me?")[count%3]
   m in listOf("mm","mmm","hmm") -> listOf("A classic hum. What's behind it?","Mm received. Translate it for me.","Thinking, or stalling?")[count%3]
   m=="end" -> "Ended. I remember that one, it was just now. Want a different angle on it?"
+  timeAnswer(m,count)!=null -> timeAnswer(m,count)!!
+  m.contains("joke")||m.contains("make me laugh")||m.contains("something funny")||m.contains("humour")||m.contains("humor") -> Humour[(count*7+msg.length)%Humour.size]
   pastedWords>0 -> "Got your pasted text ($pastedWords words) \u2014 I've kept it separate from the chat so it doesn't swamp the conversation. What do you want me to do with it: summarize it, explain it, or pull out the key points?"
   !m.contains(" ")&&isKnownWord(m.lowercase().trim().trim('.','!','?')) -> listOf("I hear you, Administrator.","Okay, I am with you.","Noted. Say more.","Mm, go on.","I caught that. What next?")[(msg.length+count)%5]
   !m.contains(" ") -> "$msg\n\nDictionary brain connects in the next layer. I will not fake a meaning before it is loaded."
@@ -668,6 +808,9 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   when(kind){
    "forgetcat"->{line(.22f,.38f,.20f,.16f);line(.20f,.16f,.40f,.28f);line(.60f,.28f,.80f,.16f);line(.80f,.16f,.78f,.38f);line(.78f,.38f,.84f,.58f);line(.84f,.58f,.70f,.78f);line(.70f,.78f,.42f,.84f);line(.42f,.84f,.24f,.74f);line(.24f,.74f,.16f,.56f);line(.16f,.56f,.22f,.38f);line(.40f,.28f,.60f,.28f);line(.62f,.62f,.90f,.90f);line(.90f,.62f,.62f,.90f)}
    "image"->{line(.14f,.18f,.86f,.18f);line(.86f,.18f,.86f,.82f);line(.86f,.82f,.14f,.82f);line(.14f,.82f,.14f,.18f);circ(.34f,.36f,.08f,true);line(.16f,.78f,.42f,.52f);line(.42f,.52f,.58f,.68f);line(.58f,.68f,.70f,.56f);line(.70f,.56f,.84f,.78f)}
+   "bell"->{line(.50f,.10f,.50f,.18f);line(.50f,.18f,.32f,.34f);line(.32f,.34f,.28f,.66f);line(.28f,.66f,.20f,.78f);line(.20f,.78f,.80f,.78f);line(.80f,.78f,.72f,.66f);line(.72f,.66f,.68f,.34f);line(.68f,.34f,.50f,.18f);circ(.50f,.88f,.07f,true)}
+   "check"->{line(.18f,.55f,.42f,.78f);line(.42f,.78f,.84f,.24f)}
+   "box"->{line(.18f,.18f,.82f,.18f);line(.82f,.18f,.82f,.82f);line(.82f,.82f,.18f,.82f);line(.18f,.82f,.18f,.18f)}
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
    "edit"->{line(.14f,.36f,.14f,.86f);line(.14f,.86f,.64f,.86f);line(.64f,.86f,.64f,.52f);line(.14f,.36f,.40f,.36f);line(.58f,.10f,.90f,.42f);line(.90f,.42f,.50f,.82f);line(.50f,.82f,.34f,.86f);line(.34f,.86f,.38f,.70f);line(.38f,.70f,.58f,.10f);line(.38f,.70f,.50f,.82f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
@@ -751,6 +894,35 @@ fun makeZenniPdf(ctx:Context,title:String,body:String):Pair<String,String>?{
   doc.close();return name+" ("+pageNo+(if(pageNo==1)" page" else " pages")+")" to uriStr
  }catch(e:Exception){return null}}
 
+
+data class ZNotif(val key:String,val app:String,val title:String,val text:String,val at:Long,var seen:Boolean)
+fun loadNotifs(ctx:Context):MutableList<ZNotif>{
+ val raw=ctx.getSharedPreferences("zenni_notifs",Context.MODE_PRIVATE).getString("list","")?:""
+ val out=mutableListOf<ZNotif>()
+ raw.split("\n").filter{it.isNotBlank()}.forEach{line->
+  val p=line.split("\u0001");if(p.size>=6)out.add(ZNotif(p[0],p[1],p[2],p[3],p[4].toLongOrNull()?:0L,p[5]=="1"))}
+ return out}
+fun saveNotifs(ctx:Context,list:List<ZNotif>){
+ val raw=list.take(120).joinToString("\n"){listOf(it.key,it.app,it.title,it.text,it.at.toString(),if(it.seen)"1" else "0").joinToString("\u0001"){x->x.replace("\n"," ").replace("\u0001"," ")}}
+ ctx.getSharedPreferences("zenni_notifs",Context.MODE_PRIVATE).edit().putString("list",raw).apply()}
+fun addNotif(ctx:Context,sbn:StatusBarNotification){
+ if(sbn.packageName==ctx.packageName)return
+ val ex=sbn.notification.extras
+ val title=ex.getCharSequence("android.title")?.toString()?:""
+ val text=(ex.getCharSequence("android.bigText")?:ex.getCharSequence("android.text"))?.toString()?:""
+ if(title.isBlank()&&text.isBlank())return
+ val app=try{ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(sbn.packageName,0)).toString()}catch(e:Exception){sbn.packageName}
+ val list=loadNotifs(ctx);val old=list.firstOrNull{it.key==sbn.key}
+ list.removeAll{it.key==sbn.key}
+ list.add(0,ZNotif(sbn.key,app,title,text,sbn.postTime,old?.seen==true&&old.title==title&&old.text==text))
+ saveNotifs(ctx,list)}
+class ZenniNotifListener:NotificationListenerService(){
+ override fun onListenerConnected(){try{activeNotifications?.forEach{addNotif(this,it)}}catch(e:Exception){}}
+ override fun onNotificationPosted(sbn:StatusBarNotification){try{addNotif(this,sbn)}catch(e:Exception){}}
+}
+fun notifAccessOn(ctx:Context):Boolean{
+ val flat=android.provider.Settings.Secure.getString(ctx.contentResolver,"enabled_notification_listeners")?:""
+ return flat.contains(ctx.packageName)}
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
@@ -783,7 +955,7 @@ class MainActivity:ComponentActivity(){
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
  var showAttach by remember{mutableStateOf(false)}; var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
+ var showSettings by remember{mutableStateOf(false)}; var showNotifs by remember{mutableStateOf(false)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
  var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var test4 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}; var testMsg4 by remember{mutableStateOf("")}
@@ -1005,6 +1177,12 @@ class MainActivity:ComponentActivity(){
     Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("paw",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
      Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};notifSel.clear();showNotifs=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+     Box{LineIcon("bell",accent,Modifier.size(24.dp))
+      val unseen=loadNotifs(ctx).count{!it.seen}
+      if(unseen>0)Box(Modifier.align(Alignment.TopEnd).clip(CircleShape).background(Color(0xFFE53935)).padding(horizontal=5.dp,vertical=1.dp)){
+       Text(if(unseen>99)"99+" else "$unseen",color=Color.White,fontSize=10.sp,fontWeight=FontWeight.Bold)}}
+     Spacer(Modifier.width(14.dp));Text("Notifications",color=fg,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
      Text("Settings",color=fg,fontSize=17.sp)}
@@ -1158,6 +1336,71 @@ class MainActivity:ComponentActivity(){
    }
   }
  }
+
+ if(showNotifs){
+  ModalBottomSheet(onDismissRequest={showNotifs=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
+   val notifs=remember(notifTick,showNotifs){loadNotifs(ctx)}
+   Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).padding(bottom=24.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("Notifications",color=accent,fontSize=26.sp,fontFamily=FontFamily.Serif)
+     Spacer(Modifier.weight(1f))
+     LineIcon("x",fg,Modifier.size(22.dp).clickable{showNotifs=false})}
+    Spacer(Modifier.height(6.dp))
+    Text("Seen here only clears Zenni's side. Your top bar stays untouched.",color=muted,fontSize=13.sp)
+    Spacer(Modifier.height(14.dp))
+    if(!notifAccessOn(ctx)){
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Gold).clickable{
+      try{ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))}catch(e:Exception){
+       try{ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}catch(e2:Exception){}}}.padding(16.dp),contentAlignment=Alignment.Center){
+      Text("Switch on Notification Access for Zenni",color=Color(0xFF2A1A05),fontWeight=FontWeight.Bold)}
+     Spacer(Modifier.height(10.dp))
+     Text("One time only. Without it Android will not let her read your notifications to list them.",color=muted,fontSize=13.sp)
+    }else if(notifs.isEmpty()){
+     Text("Nothing here yet, Administrator. New notifications will appear in this list.",color=muted,modifier=Modifier.padding(vertical=18.dp))
+    }else{
+     Row(verticalAlignment=Alignment.CenterVertically){
+      val allSel=notifs.isNotEmpty()&&notifSel.size>=notifs.size
+      Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(if(allSel)Gold else Panel2).border(1.dp,Gold,RoundedCornerShape(9.dp)).clickable{
+       if(allSel)notifSel.clear() else{notifSel.clear();notifSel.addAll(notifs.map{it.key})}},contentAlignment=Alignment.Center){
+       if(allSel)LineIcon("check",Color(0xFF2A1A05),Modifier.size(20.dp)) else LineIcon("box",GoldLight,Modifier.size(20.dp))}
+      Spacer(Modifier.width(10.dp))
+      Text(if(notifSel.isEmpty())"Long-press to choose" else "${notifSel.size} chosen",color=muted,fontSize=13.sp)
+      Spacer(Modifier.weight(1f))
+      Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if(notifSel.isEmpty())Panel2 else Color(0xFF1E7A3C)).clickable{
+       if(notifSel.isNotEmpty()){
+        val list=loadNotifs(ctx);list.forEach{if(it.key in notifSel)it.seen=true};saveNotifs(ctx,list)
+        notifSel.clear();notifTick++}}.padding(horizontal=18.dp,vertical=10.dp)){
+       Text("SEEN",color=if(notifSel.isEmpty())muted else Color.White,fontWeight=FontWeight.Bold)}}
+     Spacer(Modifier.height(12.dp))
+     LazyColumn(Modifier.heightIn(max=460.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+      items(notifs,key={it.key}){n->
+       val chosen=n.key in notifSel
+       Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if(chosen)Color(0xFF4A2E85) else panel)
+        .border(1.dp,if(chosen)Gold else Color.Transparent,RoundedCornerShape(16.dp))
+        .pointerInput(n.key){detectTapGestures(
+         onTap={if(notifSel.isNotEmpty()){if(chosen)notifSel.remove(n.key) else notifSel.add(n.key)}
+          else{val list=loadNotifs(ctx);list.forEach{if(it.key==n.key)it.seen=true};saveNotifs(ctx,list);notifTick++}},
+         onLongPress={if(!chosen)notifSel.add(n.key)})}
+        .padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+        if(notifSel.isNotEmpty()){
+         Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(if(chosen)Gold else Panel2).border(1.dp,Gold,RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center){
+          if(chosen)LineIcon("check",Color(0xFF2A1A05),Modifier.size(16.dp))}
+         Spacer(Modifier.width(12.dp))}
+        Column(Modifier.weight(1f)){
+         Text(n.app,color=accent,fontSize=12.sp,fontWeight=FontWeight.Bold)
+         if(n.title.isNotBlank())Text(n.title,color=fg,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+         if(n.text.isNotBlank())Text(n.text,color=muted,fontSize=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)}
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment=Alignment.End){
+         Text(clockLabel(n.at),color=muted,fontSize=11.sp)
+         if(n.seen)Text("SEEN",color=Color(0xFF3DDC74),fontSize=11.sp,fontWeight=FontWeight.Bold)
+         else Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFE53935)))}}
+      }
+     }
+    }
+   }
+  }
+ }
  if(showSettings){
   ModalBottomSheet(onDismissRequest={showSettings=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)){
@@ -1177,12 +1420,14 @@ class MainActivity:ComponentActivity(){
       Triple("Photos","Sending her images to read",Build.VERSION.SDK_INT<33||granted("android.permission.READ_MEDIA_IMAGES")),
       Triple("Zenni Eyes","Accessibility, she reads your screen",eyesOn),
       Triple("Display over other apps","Wake pulse over other apps, later",android.provider.Settings.canDrawOverlays(ctx)),
-      Triple("Default assistant","She answers as your phone assistant, later",assistantOn))
+      Triple("Default assistant","She answers as your phone assistant, later",assistantOn),
+      Triple("Notification Access","She lists your notifications in the side menu",notifAccessOn(ctx)))
      Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(horizontal=16.dp,vertical=6.dp)){
       rows.forEachIndexed{idx,row->
        Row(Modifier.fillMaxWidth().clickable{try{when(idx){
          3->ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
          4->ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+ctx.packageName)))
+         6->ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
          5->{if(Build.VERSION.SDK_INT>=29){val rm=ctx.getSystemService(android.app.role.RoleManager::class.java);ctx.startActivity(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT))}else ctx.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))}
          else->ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}}catch(e:Exception){try{ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}catch(e2:Exception){}}}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){Text(row.first,color=fg,fontSize=16.sp);Text(row.second,color=muted,fontSize=12.sp)}
@@ -1202,20 +1447,19 @@ class MainActivity:ComponentActivity(){
      Switch(checked=voiceOn,onCheckedChange={voiceOn=it;keyPrefs.edit().putBoolean("voiceOn",it).apply();if(it)ZenniVoice.speak("Hello Administrator. This is my voice. I am here.") else ZenniVoice.stop()})}
     Spacer(Modifier.height(22.dp)); Text("Z E N N I   C L O C K",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){
-     Text(clockLabelSec(nowMs),color=fg,fontSize=26.sp,fontWeight=FontWeight.Bold)
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF170C2E),Color(0xFF3A2270),Color(0xFF170C2E)))).border(1.dp,Gold,RoundedCornerShape(20.dp)).padding(vertical=18.dp),contentAlignment=Alignment.Center){
+      Column(horizontalAlignment=Alignment.CenterHorizontally){
+       Text(clockLabelSec(nowMs),color=Color(0xFFF5EFFF),fontSize=38.sp,fontWeight=FontWeight.Bold,fontFamily=FontFamily.Serif,letterSpacing=2.sp)
+       Spacer(Modifier.height(4.dp))
+       Box(Modifier.width(54.dp).height(2.dp).clip(RoundedCornerShape(2.dp)).background(Gold))
+       Spacer(Modifier.height(6.dp))
+       Text(dateLabel(Calendar.getInstance().apply{timeInMillis=nowMs}),color=Color(0xFFC9BBE6),fontSize=15.sp,letterSpacing=1.sp)}}
      Text("I greet you by notification at 7:00 AM, 12:00 PM and 6:00 PM. Those greetings never enter your chats.",color=muted,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
      Text("Say: remind me to drink water at 4pm, or remind me to rest in 20 minutes.",color=accent,lineHeight=21.sp,modifier=Modifier.padding(top=8.dp))
      if(reminders.isEmpty())Text("No reminders set.",color=muted,modifier=Modifier.padding(top=10.dp))
      reminders.forEach{r->Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
       Text("${clockLabel(r.at)}  ${r.text}",color=fg,modifier=Modifier.weight(1f))
-      LineIcon("x",muted,Modifier.size(18.dp).clickable{cancelZenniAlarm(ctx,((r.at/1000)%2000000000).toInt());reminders.remove(r);saveReminders(ctx,reminders)})}}
-     Spacer(Modifier.height(12.dp))
-     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Panel2).clickable{
-      val hr=Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-      val g=if(hr<12)"Good morning" else if(hr<18)"Good afternoon" else "Good evening"
-      scheduleZenniAlarm(ctx,System.currentTimeMillis()+5000,"Zenni","$g, Administrator. I am here when you need me.",999);Toast.makeText(ctx,"Leave Zenni now. Test in 5 seconds.",Toast.LENGTH_LONG).show()
-      Toast.makeText(ctx,"Greeting sent as notification",Toast.LENGTH_SHORT).show()}.padding(horizontal=16.dp,vertical=12.dp)){
-      Text("Test greeting notification",color=Cream)}} 
+      LineIcon("x",muted,Modifier.size(18.dp).clickable{cancelZenniAlarm(ctx,((r.at/1000)%2000000000).toInt());reminders.remove(r);saveReminders(ctx,reminders)})}}}
     Spacer(Modifier.height(22.dp)); Text("A P I   K E Y S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
      Text("Key 1 \u00b7 Groq (main)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
      Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(groqKey,{groqKey=it;test1=0;testMsg1=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(groqKey.isEmpty())Text("Paste Groq key",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test1==2)Color(0xFF1E7A46) else if(test1==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test1!=1){test1=1;testMsg1="";scope.launch{val r=testBrain("https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey);if(r=="OK"){test1=2;testMsg1="Connected"}else{test1=3;testMsg1=r}}}},contentAlignment=Alignment.Center){Text(if(test1==2)"\u2713" else if(test1==3)"\u2715" else if(test1==1)"\u2026" else "Test",color=Cream,fontSize=if(test1==0)13.sp else 20.sp,fontWeight=FontWeight.Bold)}}
