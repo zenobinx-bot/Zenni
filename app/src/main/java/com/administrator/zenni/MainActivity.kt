@@ -999,6 +999,29 @@ class MainActivity:ComponentActivity(){
     Spacer(Modifier.height(22.dp)); Text("Z E N N I   E Y E S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Gold).clickable{try{ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}catch(e:Exception){}}.padding(14.dp)){Text("Turn on Zenni eyes in Accessibility",color=Color(0xFF2A1850),fontWeight=FontWeight.Bold)}
     Text("Find Zenni in the list and turn her on. Then ask: look at my screen. She reads text and buttons only, no picture leaves your phone.",color=muted,fontSize=12.sp)
+    Spacer(Modifier.height(22.dp)); Text("P E R M I S S I O N S",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
+    run{
+     fun granted(p:String)=ctx.checkSelfPermission(p)==android.content.pm.PackageManager.PERMISSION_GRANTED
+     val eyesOn=(android.provider.Settings.Secure.getString(ctx.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?:"").contains(ctx.packageName)
+     val assistantOn=try{if(Build.VERSION.SDK_INT>=29){val rm=ctx.getSystemService(android.app.role.RoleManager::class.java);rm.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)}else false}catch(e:Exception){false}
+     val rows=listOf(
+      Triple("Microphone","Talking to her, wake word later",granted("android.permission.RECORD_AUDIO")),
+      Triple("Notifications","Her chime, greetings, reminders",Build.VERSION.SDK_INT<33||granted("android.permission.POST_NOTIFICATIONS")),
+      Triple("Photos","Sending her images to read",Build.VERSION.SDK_INT<33||granted("android.permission.READ_MEDIA_IMAGES")),
+      Triple("Zenni Eyes","Accessibility, she reads your screen",eyesOn),
+      Triple("Display over other apps","Wake pulse over other apps, later",android.provider.Settings.canDrawOverlays(ctx)),
+      Triple("Default assistant","She answers as your phone assistant, later",assistantOn))
+     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(horizontal=16.dp,vertical=6.dp)){
+      rows.forEachIndexed{idx,row->
+       Row(Modifier.fillMaxWidth().clickable{try{when(idx){
+         3->ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+         4->ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+ctx.packageName)))
+         5->{if(Build.VERSION.SDK_INT>=29){val rm=ctx.getSystemService(android.app.role.RoleManager::class.java);ctx.startActivity(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT))}else ctx.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))}
+         else->ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}}catch(e:Exception){try{ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}catch(e2:Exception){}}}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f)){Text(row.first,color=fg,fontSize=16.sp);Text(row.second,color=muted,fontSize=12.sp)}
+        Text(if(row.third)"\u2713" else "\u2717",color=if(row.third)Color(0xFF22C55E) else Color(0xFFEF4444),fontSize=20.sp,fontWeight=FontWeight.Bold)}
+       if(idx<rows.lastIndex)HorizontalDivider(color=Color(0xFF32205C))}}
+     Text("Tap a row to grant it. Eyes and Default assistant must be flipped by you on the phone page, Android does not let her do it herself.",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=6.dp))}
     Spacer(Modifier.height(22.dp)); Text("T E X T   S I Z E",color=muted,fontSize=12.sp); Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
      Box(Modifier.size(46.dp).clip(CircleShape).background(Panel2).clickable{if(textSize>13f)textSize-=1f},contentAlignment=Alignment.Center){Text("A-",color=Cream,fontWeight=FontWeight.Bold)}
