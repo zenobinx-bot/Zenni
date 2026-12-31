@@ -453,53 +453,93 @@ suspend fun cachePictures(ctx:Context,chatId:Int,urls:List<String>):List<String>
   }catch(e:Exception){}}
  out}}
 
-suspend fun ownSearch(qIn:String):Pair<String,List<String>>{return withContext(Dispatchers.IO){
- val q=cleanSearchQuery(qIn);val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in setOf("who","what","the","is","are","how","when","where","why","best","show","give","tell","about","recipe","recipes")}
- val results=mutableListOf<OwnResult>();val tried=mutableListOf<String>();val images=mutableListOf<String>()
- fun score(title:String,snip:String,bonus:Int):Int{var sc=bonus
-  for(w in words){if(wholeWord(title,w))sc+=3;if(wholeWord(snip,w))sc+=1}
-  if(words.isNotEmpty()&&words.all{wholeWord(title,it)})sc+=5;return sc}
+data class SearchReport(val summary:String,val steps:List<String>,val evidence:String,val images:List<String>)
+suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO){
+ val q=cleanSearchQuery(qIn)
+ val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in setOf("who","what","the","is","are","how","when","where","why","best","show","give","tell","about","recipe","recipes")}
+ val nameLike=words.size in 1..2
+ val results=mutableListOf<OwnResult>();val steps=mutableListOf<String>();val images=mutableListOf<String>()
+ fun candidate(title:String):String=title.split(Regex("\\s+[-|–—:]\\s+"))[0].trim()
+ fun scoreParts(title:String,snip:String,source:String):Pair<Int,String>{
+  var sc=0;val why=mutableListOf<String>()
+  for(w in words){if(wholeWord(title,w)){sc+=3;why.add("title has $w +3")}
+   if(wholeWord(snip,w)){sc+=1;why.add("text has $w +1")}}
+  if(words.isNotEmpty()&&words.all{wholeWord(title,it)}){sc+=5;why.add("all words in title +5")}
+  if(source=="Wikipedia"){sc+=4;why.add("Wikipedia trust +4")}
+  if(nameLike){val cand=candidate(title).lowercase();val target=q.lowercase()
+   if(cand==target){sc+=20;why.add("EXACT name +20")}
+   else if(cand.startsWith(target+" ")){sc+=10;why.add("name starts with $target +10")}
+   else if(wholeWord(cand,target)){sc+=6;why.add("name contains $target +6")}}
+  return sc to why.joinToString(", ")}
+ steps.add("PLACE:DuckDuckGo|I entered DuckDuckGo and typed \""+q+"\". I read the result titles and short texts like a human scanning a page, only faster.")
  try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
   val ddg=fetchUrl("https://html.duckduckgo.com/html/?q="+enc)
   val links=Regex("result__a\" href=\"([^\"]+)\"[^>]*>(.*?)</a>").findAll(ddg).toList()
   val snips=Regex("result__snippet[^>]*>(.*?)</a>").findAll(ddg).map{stripHtml(it.groupValues[1])}.toList()
-  tried.add("DuckDuckGo: "+links.size+" results")
+  steps.add("PLACE:DuckDuckGo|DuckDuckGo gave me "+links.size+" results. I kept the first "+minOf(8,links.size)+" to compare.")
   for(i in 0 until minOf(8,links.size)){var url=links[i].groupValues[1].replace("&amp;","&")
    val ud=Regex("uddg=([^&]+)").find(url)?.groupValues?.get(1);if(ud!=null)url=java.net.URLDecoder.decode(ud,"UTF-8")
    val title=stripHtml(links[i].groupValues[2]);val sn=snips.getOrNull(i)?:""
-   results.add(OwnResult(title,url,sn,"DuckDuckGo",score(title,sn,0)))}
- }catch(e:Exception){tried.add("DuckDuckGo: failed")}
+   val (sc,why)=scoreParts(title,sn,"DuckDuckGo")
+   results.add(OwnResult(title,url,sn,"DuckDuckGo",sc))}
+ }catch(e:Exception){steps.add("PLACE:DuckDuckGo|DuckDuckGo refused me or data failed. I moved on instead of stopping.")}
+ steps.add("PLACE:Wikipedia|I entered Wikipedia and searched \""+q+"\" to check the trusted side.")
  try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
   val wiki=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch="+enc)
   val arr=org.json.JSONObject(wiki).optJSONObject("query")?.optJSONArray("search")
-  tried.add("Wikipedia: "+(arr?.length()?:0)+" results")
+  steps.add("PLACE:Wikipedia|Wikipedia gave me "+(arr?.length()?:0)+" results to compare against DuckDuckGo.")
   if(arr!=null)for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
    val title=o.optString("title");val sn=stripHtml(o.optString("snippet"))
-   results.add(OwnResult(title,"https://en.wikipedia.org/wiki/"+title.replace(" ","_"),sn,"Wikipedia",score(title,sn,4)))}
+   val (sc,why)=scoreParts(title,sn,"Wikipedia")
+   results.add(OwnResult(title,"https://en.wikipedia.org/wiki/"+title.replace(" ","_"),sn,"Wikipedia",sc))}
   val img=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch="+enc+"&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=600&format=json")
   val pages=org.json.JSONObject(img).optJSONObject("query")?.optJSONObject("pages")
   if(pages!=null){val keys=pages.keys();while(keys.hasNext()){val p=pages.optJSONObject(keys.next())
    val th=p?.optJSONObject("thumbnail")?.optString("source")?:"";if(th.isNotBlank())images.add(th)}}
- }catch(e:Exception){tried.add("Wikipedia: failed")}
- val ranked=results.distinctBy{it.url}.sortedByDescending{it.score}.take(6)
- try{val top=ranked.firstOrNull{it.source=="DuckDuckGo"}
-  if(top!=null){val page=fetchUrl(top.url).take(120000)
-   val og=Regex("property=\"og:image\" content=\"([^\"]+)\"").find(page)?.groupValues?.get(1)
-    ?:Regex("content=\"([^\"]+)\" property=\"og:image\"").find(page)?.groupValues?.get(1)
-   if(!og.isNullOrBlank()&&og.startsWith("http"))images.add(0,og.replace("&amp;","&"))}
- }catch(e:Exception){}
- val out=StringBuilder()
- out.append("INCOGNITO LABORATORY\nOnly me and the internet, Administrator. No key, no Tavily, nothing saved.\n")
- out.append("Query I searched: ").append(q).append("\n")
- out.append("Doors tried: ").append(tried.joinToString(" | ")).append("\n\n")
- if(ranked.isEmpty())out.append("I found nothing. Data may be off, or every door refused me. That failure is mine to fix, and now we can see it.")
- else{out.append("Best result first, by my own scoring:\n\n")
-  ranked.forEachIndexed{i,r->out.append(i+1).append(". [score ").append(r.score).append("] ").append(r.title).append("\n")
-   if(r.snip.isNotBlank())out.append(r.snip.take(300)).append("\n")
-   out.append(r.source).append(" | ").append(r.url).append("\n\n")}}
+ }catch(e:Exception){steps.add("PLACE:Wikipedia|Wikipedia refused me or data failed. I compared what I already had.")}
+ // frequency: name that appears most across searches
+ val freq=mutableMapOf<String,Int>()
+ for(r in results){val c=candidate(r.title);if(c.length in 2..40)freq[c]=(freq[c]?:0)+1}
+ val ranked0=results.distinctBy{it.url}.map{r->
+  val f=freq[candidate(r.title)]?:1
+  val bonus=if(f>1)(f-1)*4 else 0
+  r.copy(score=r.score+bonus)}.sortedByDescending{it.score}
+ val ranked=ranked0.take(6)
+ steps.add("Comparing everything|I gave every result points: title words, text words, Wikipedia trust"+(if(nameLike)", exact name first, then names containing it" else "")+", and names appearing again and again across searches.")
+ ranked.forEachIndexed{i,r->
+  val (base,why)=scoreParts(r.title,r.snip,r.source)
+  val f=freq[candidate(r.title)]?:1
+  steps.add("Points "+(i+1)+" of "+ranked.size+"|"+r.score+" points — "+r.title.take(70)+" ("+r.source+")"+(if(why.isNotBlank())". Why: "+why else "")+(if(f>1)". Appeared "+f+" times, frequency bonus +"+((f-1)*4) else ""))}
+ val exact=if(nameLike)ranked.firstOrNull{candidate(it.title).equals(q,true)} else null
+ val mostFreq=freq.entries.filter{it.key.lowercase()!=q.lowercase()}.maxByOrNull{it.value}
+ if(nameLike){
+  if(exact!=null)steps.add("Name check|I looked for someone called just \""+q+"\" first, and I found the exact one. That wins over every longer name.")
+  else steps.add("Name check|No one called just \""+q+"\" appeared. So I looked at names containing it"+(if(mostFreq!=null&&mostFreq.value>1)", and \""+mostFreq.key+"\" appeared most ("+mostFreq.value+" times), so that is my main suspect." else ", and went with the highest points."))}
  val doorImgs=fetchPictures(q,"",true)
- out.append("\nPictures: ").append(doorImgs.size).append(" found through DuckDuckGo Images / Openverse, titles checked whole-word.\n")
- out.toString() to (doorImgs+images).distinct().take(3)}}
+ steps.add("PLACE:DuckDuckGo Images|I entered the images side and checked each picture title whole-word. Kept "+doorImgs.size+" picture(s) for the end of my summary.")
+ // arranged summary in own words
+ val out=StringBuilder()
+ if(ranked.isEmpty()){
+  out.append("I searched, Administrator, but nothing came back.\n\n")
+  out.append("Data may be off, or every door refused me. Check my thinking to see exactly where I went.")
+ }else{
+  val top=ranked[0]
+  out.append(q.uppercase()).append("\n\n")
+  if(nameLike&&exact!=null)out.append("I found the exact one you meant, Administrator: **").append(candidate(exact.title)).append("**.\n\n")
+  else if(nameLike&&mostFreq!=null&&mostFreq.value>1)out.append("Nobody called just **").append(q).append("** appeared, Administrator. The name that kept appearing across my searches is **").append(mostFreq.key).append("** (").append(mostFreq.value).append(" times), so that is who I am going with.\n\n")
+  else out.append("After comparing all my searches, Administrator, this is the strongest result: **").append(candidate(top.title)).append("**.\n\n")
+  out.append("WHAT I FOUND\n")
+  val seen=mutableSetOf<String>()
+  for(r in ranked.take(4)){
+   val sn=r.snip.replace(Regex("\\s+")," ").trim()
+   if(sn.length<25)continue
+   val key=sn.take(60).lowercase();if(key in seen)continue;seen.add(key)
+   out.append("• ").append(sn.take(260)).append("\n")}
+  out.append("\nWHERE IT CAME FROM\n")
+  for(r in ranked.take(3))out.append("• ").append(r.source).append(": ").append(r.title.take(80)).append("\n")
+ }
+ val evidence=ranked.joinToString("\n\n"){r->"["+r.score+" points | "+r.source+"] "+r.title+"\n"+r.snip.take(400)+"\n"+r.url}
+ SearchReport(out.toString().trim(),steps,evidence,(doorImgs+images).distinct().take(3))}}
 suspend fun tavilyImages(q:String,key:String):List<String>{return withContext(Dispatchers.IO){
  if(key.isBlank())return@withContext emptyList()
  try{val body=org.json.JSONObject().put("query",q.take(300)).put("max_results",3).put("include_images",true)
@@ -1508,7 +1548,8 @@ class MainActivity:ComponentActivity(){
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
-    val own=if(incognito&&confirm==null)ownSearch(t) else "" to emptyList<String>()
+    val own=if(confirm==null&&recalled==null&&isFact&&!isCreate)ownSearch(t) else SearchReport("",emptyList(),"",emptyList())
+     steps.addAll(own.steps)
      val web0=if(incognito)"" else if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
     val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
     if(web.isNotBlank())steps.add("Searching the web myself|I searched the live web for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
@@ -1521,7 +1562,7 @@ class MainActivity:ComponentActivity(){
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
     if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
     if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")steps.add("Reading your image|Read the text and positions on your phone. The image itself was not sent and will not be saved; only this map and your words go to the key.")
-    val brain=if(!incognito&&!pdfBring&&!pdfSave&&(needsDeep||pdfAskQ||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAskQ)"PDF QUESTION. Administrator asked: "+t+"\n\nPicked part from the PDF named "+pdfName+" (only this part, picked by Zenni systems on the phone):\n"+pdfPicked.second+"\n\nAnswer Administrator question from this part first. Use web evidence if given to check accuracy. Own words, clear, headlines in full caps if needed. Never mention picking, keys or comparing." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch||pdfAsk||(pdfAskQ&&(lowT.contains("exam")||lowT.contains("marks")))||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
+    val brain=if(!incognito&&!pdfBring&&!pdfSave&&(needsDeep||pdfAskQ||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAskQ)"PDF QUESTION. Administrator asked: "+t+"\n\nPicked part from the PDF named "+pdfName+" (only this part, picked by Zenni systems on the phone):\n"+pdfPicked.second+"\n\nAnswer Administrator question from this part first. Use web evidence if given to check accuracy. Own words, clear, headlines in full caps if needed. Never mention picking, keys or comparing." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web+"\n\nMY OWN COMPARISON, results already scored with points, higher is stronger. Compare them, trust the top, and write the final summary in your own arranged words with a clear headline, short points, no rough dumping:\n"+own.evidence,deepSearch||pdfAsk||(pdfAskQ&&(lowT.contains("exam")||lowT.contains("marks")))||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
@@ -1538,7 +1579,7 @@ class MainActivity:ComponentActivity(){
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
-    var finalR=if(incognito&&confirm==null)own.first else r
+    var finalR=if(incognito&&confirm==null)own.summary else if(brain==null&&own.summary.isNotBlank()&&isFact&&!isCreate)own.summary else r
     if(pdfAsk&&brain!=null){val docTitle=cleanR.lines().firstOrNull{it.isNotBlank()}?.replace("*","")?.trim()?.take(70)?:"Zenni document"
      val docBody=cleanR.lines().drop(1).joinToString("\n").trim().ifBlank{cleanR}
      val made=makeZenniPdf(ctx,docTitle,docBody)
@@ -1692,18 +1733,27 @@ class MainActivity:ComponentActivity(){
           else listOf(
            "Reading your message" to "I read exactly what you sent and matched it against what I know locally.",
            "Answering locally" to "This one did not need the keys, so I answered on the phone itself. No data used.")
-          for((t,d) in steps){Text("\u2022  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-           Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}
+          for((t,d) in steps){
+            if(t.startsWith("PLACE:")){val place=t.removePrefix("PLACE:")
+             val pcol=when(place){"DuckDuckGo"->Color(0xFFDE5833);"DuckDuckGo Images"->Color(0xFFDE5833);"Wikipedia"->Color(0xFF333333);"Tavily"->Color(0xFF7C3AED);"Openverse"->Color(0xFF1B7F5A);"Google"->Color(0xFF4285F4);else->accent}
+             Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(top=4.dp)){
+              Box(Modifier.size(24.dp).clip(CircleShape).background(pcol),contentAlignment=Alignment.Center){
+               Text(place.take(1),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+              Spacer(Modifier.width(8.dp));Text(place,color=fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}
+             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=32.dp,bottom=6.dp))}
+            else{Text("\u2022  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
-         if(m.webImages.isNotBlank()){Column{for(u in m.webImages.lines().filter{it.isNotBlank()}.take(3)){
-           val bmp by produceState<android.graphics.Bitmap?>(null,u){value=withContext(Dispatchers.IO){try{
+         Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
+          if(m.webImages.isNotBlank()){Row(Modifier.fillMaxWidth().padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+           for(u in m.webImages.lines().filter{it.isNotBlank()}.take(3)){
+            val bmp by produceState<android.graphics.Bitmap?>(null,u){value=withContext(Dispatchers.IO){try{
              val path=u.substringBefore("|");val exp=u.substringAfter("|","0").toLongOrNull()?:0L
              if(exp in 1..System.currentTimeMillis())null
              else if(path.startsWith("http")){val c=URL(path).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000;c.setRequestProperty("User-Agent","Mozilla/5.0");BitmapFactory.decodeStream(c.inputStream)}
              else BitmapFactory.decodeFile(path)}catch(e:Exception){null}}}
-           if(bmp!=null)Image(bmp!!.asImageBitmap(),contentDescription="Online image",modifier=Modifier.fillMaxWidth().heightIn(max=260.dp).clip(RoundedCornerShape(16.dp)).padding(vertical=4.dp),contentScale=ContentScale.Crop)}}}
-          Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
-         Spacer(Modifier.height(6.dp))
+            if(bmp!=null)Image(bmp!!.asImageBitmap(),contentDescription="Online image",modifier=Modifier.weight(1f).height(104.dp).clip(RoundedCornerShape(14.dp)),contentScale=ContentScale.Crop)}}}
+          Spacer(Modifier.height(6.dp))
          Row(verticalAlignment=Alignment.CenterVertically){
           LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
           Text("Copy",color=accent,fontSize=13.sp,modifier=Modifier.clickable{
