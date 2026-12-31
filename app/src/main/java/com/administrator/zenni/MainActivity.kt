@@ -930,7 +930,7 @@ fun tryOpenApp(ctx:Context,raw:String):String?{
  var name=m.groupValues[3].trim().lowercase().removeSuffix(" app").trim()
  if(name.isBlank()||name=="zenni")return null
  val known=mapOf("whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","camera" to "com.android.camera","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps")
- var pkg=known[name]
+ var pkg=known[name]?:known.entries.filter{name.startsWith(it.key+" ")}.maxByOrNull{it.key.length}?.also{name=it.key}?.value
  if(pkg==null){try{
   val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
   val apps=ctx.packageManager.queryIntentActivities(intent,0)
@@ -943,6 +943,35 @@ fun tryOpenApp(ctx:Context,raw:String):String?{
  if(launch==null)return "I found "+name+", Administrator, but Android will not let me open it from here."
  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  return try{ctx.startActivity(launch);"Opening "+name.replaceFirstChar{it.uppercase()}+", Administrator."}catch(e:Exception){"I tried to open "+name+", Administrator, but the phone refused."}
+}
+fun eyesOn(ctx:Context):Boolean=(android.provider.Settings.Secure.getString(ctx.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?:"").contains(ctx.packageName)
+suspend fun tryCommands(ctx:Context,raw:String):String?{
+ val parts=raw.split(Regex("(?i)\\s+(?:and\\s+)?then\\s+")).map{it.trim().trim(',','.')}.filter{it.isNotBlank()}
+ if(parts.isEmpty())return null
+ val isCmd={p:String->Regex("(?i)^(please\\s+)?(open|launch|start|go to|screenshot|take a screenshot|take screenshot|off data|on data|turn off data|turn on data|data off|data on|clear recents|recents|home|go home|back|go back)\\b").containsMatchIn(p.trim())}
+ if(parts.size==1&&!isCmd(parts[0]))return null
+ if(parts.size>1&&parts.none{isCmd(it)})return null
+ val out=mutableListOf<String>()
+ for((idx,p) in parts.withIndex()){
+  val low=p.lowercase().trim()
+  when{
+   low.contains("screenshot")->{if(idx>0)delay(1600)
+    if(!eyesOn(ctx))out.add("I cannot screenshot yet, Administrator. My eyes are off in Accessibility, and Android only lets the eyes press screenshot.")
+    else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","screenshot"));delay(700);out.add("Screenshot pressed, Administrator. It should be in your gallery.")}}
+   low in listOf("off data","turn off data","data off","on data","turn on data","data on")||low.startsWith("off data")||low.startsWith("on data")||low.contains("turn off data")||low.contains("turn on data")->{if(idx>0)delay(900)
+    try{ctx.startActivity(Intent(if(android.os.Build.VERSION.SDK_INT>=29)"android.settings.panel.action.INTERNET_CONNECTIVITY" else android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+     out.add("Android will not let any app flip your mobile data itself, Administrator, not even me. I opened the data panel for you: one tap on the mobile data switch finishes it.")}
+    catch(e:Exception){out.add("Android will not let me flip mobile data myself, Administrator, and the data panel refused to open. Pull down your top bar and tap the data tile.")}}
+   low.contains("clear recents")||low=="recents"->{if(idx>0)delay(900)
+    if(!eyesOn(ctx))out.add("I need my eyes on in Accessibility to clear recents, Administrator.")
+    else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","clear_recents"));delay(1600);out.add("Recents cleared, Administrator, if your phone showed the Clear all button. Some phones hide it until you scroll.")}}
+   low=="home"||low=="go home"->{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","home"));out.add("Home, Administrator.")}
+   low=="back"||low=="go back"->{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","back"));out.add("Back, Administrator.")}
+   else->{val r=tryOpenApp(ctx,p);if(r!=null)out.add(r) else out.add("I did not understand this part: \""+p+"\", Administrator.")}
+  }
+  if(idx<parts.size-1)delay(1800)
+ }
+ return out.joinToString("\n")
 }
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
@@ -1098,7 +1127,7 @@ class MainActivity:ComponentActivity(){
      t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
-    val local=tryOpenApp(ctx,typed.ifEmpty{t})?:profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val local=tryCommands(ctx,typed.ifEmpty{t})?:profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val conceptAsk=Regex("^(define|explain|discuss|describe|list|outline|compare|differentiate)\\b").containsMatchIn(t.lowercase().trim())&&t.trim().split(Regex("\\s+")).size>=3
