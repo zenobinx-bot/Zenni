@@ -286,29 +286,35 @@ fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.
  val clean=a.replace("**","")
  val lines=clean.lines().map{it.trim()}.filter{it.isNotEmpty()}
  val headRx=Regex("^(\\d+)\\s*[.)]?\\s*\\(?([a-zA-Z])\\)\\s*[.)]?\\s*(.*)$")
+ val letterRx=Regex("^\\(([a-zA-Z])\\)\\s+(.*)$")
  val numRx=Regex("^(\\d+)\\s*[.)]\\s+(.{3,80})$")
- var topic=q.take(120); var curPart=""; var curTitle=""; val curBody=StringBuilder()
- fun flush(){if(curTitle.isNotBlank()&&curBody.isNotBlank()){
+ var topic=q.take(120); var curNum=""; var curPart=""; var curTitle=""; val curBody=StringBuilder()
+ var bulletTitle=""; val bulletBody=StringBuilder()
+ fun flushBullet(){if(bulletTitle.isNotBlank()&&bulletBody.isNotBlank()){
+   val o=org.json.JSONObject();o.put("topic",topic+" "+curTitle);o.put("chat",chatId);o.put("part",curPart);o.put("title",bulletTitle.take(160));o.put("body",bulletBody.toString().trim().take(2000));arr.put(o)}
+  bulletTitle="";bulletBody.clear()}
+ fun flush(){flushBullet();if(curTitle.isNotBlank()&&curBody.isNotBlank()){
    val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part",curPart);o.put("title",curTitle.take(160));o.put("body",curBody.toString().trim().take(3000))
-   // replace same part+title
-   val kept=org.json.JSONArray();for(i in 0 until arr.length()){val x=arr.optJSONObject(i)?:continue;if(!(x.optString("part")==curPart&&x.optString("title")==curTitle.take(160)))kept.put(x)}
-   kept.put(o);while(kept.length()>300)kept.remove(0)
-   // copy back
+   val kept=org.json.JSONArray();for(i in 0 until arr.length()){val x=arr.optJSONObject(i)?:continue;if(!(x.optString("part")==curPart&&x.optString("title")==curTitle.take(160)&&x.optInt("chat",-1)==chatId))kept.put(x)}
+   kept.put(o);while(kept.length()>400)kept.remove(0)
    while(arr.length()>0)arr.remove(0);for(i in 0 until kept.length())arr.put(kept.get(i))
   };curBody.clear()}
  for(line in lines){
-  val hm=headRx.find(line); val nm=if(hm==null)numRx.find(line) else null
+  val hm=headRx.find(line); val lm=if(hm==null)letterRx.find(line) else null
+  val nm=if(hm==null&&lm==null)numRx.find(line) else null
   when{
-   hm!=null->{flush();curPart=hm.groupValues[1]+hm.groupValues[2].lowercase();curTitle=line;if(topic.length<20)topic=hm.groupValues[3].take(120)}
-   nm!=null&&line.length<90->{flush();curPart=nm.groupValues[1];curTitle=line}
-   line.startsWith("•")||line.startsWith("- ")->{
-     val point=line.removePrefix("•").removePrefix("- ").trim()
-     val dash=point.indexOf(" – "); val dash2=point.indexOf(" - ")
+   hm!=null->{flush();curNum=hm.groupValues[1];curPart=curNum+hm.groupValues[2].lowercase();curTitle=line;if(topic.length<20)topic=hm.groupValues[3].take(120)}
+   lm!=null->{flush();curPart=curNum+lm.groupValues[1].lowercase();curTitle=line}
+   nm!=null&&line.length<90->{flush();curNum=nm.groupValues[1];curPart=curNum;curTitle=line}
+   line.startsWith("\u2022")||line.startsWith("- ")->{
+     flushBullet()
+     val point=line.removePrefix("\u2022").removePrefix("- ").trim()
+     val dash=point.indexOf(" \u2013 "); val dash2=point.indexOf(" - ")
      val cut=if(dash>0)dash else dash2
-     if(cut>2){val pt=point.substring(0,cut).trim();val pb=point.substring(cut+3).trim()
-       val o=org.json.JSONObject();o.put("topic",topic+" "+curTitle);o.put("chat",chatId);o.put("part",curPart);o.put("title",pt.take(160));o.put("body",pb.take(1500));arr.put(o)}
+     if(cut>2){bulletTitle=point.substring(0,cut).trim();bulletBody.append(point.substring(cut+3).trim())}
+     else{bulletTitle=point.take(80);bulletBody.append(point)}
      curBody.append(line).append("\n")}
-   else->curBody.append(line).append("\n")}}
+   else->{if(bulletTitle.isNotBlank())bulletBody.append(" ").append(line);curBody.append(line).append("\n")}}}
  flush()
  if(curTitle.isBlank()){val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part","");o.put("title",q.take(160));o.put("body",clean.take(3000));arr.put(o)}
  while(arr.length()>300)arr.remove(0)
@@ -357,10 +363,17 @@ fun recallKnowledge(ctx:Context,q:String):String?{
  val partRef=Regex("(\\d+)\\s*\\(?([a-z])\\)?\\b").find(q.lowercase())?.let{it.groupValues[1]+it.groupValues[2]}
  // Search separated parts first
  try{val arr=org.json.JSONArray(ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE).getString("parts","[]"))
+  val numRef=Regex("number\\s*(\\d+)").find(q.lowercase())?.groupValues?.get(1)
+  if(numRef!=null){val secs=mutableMapOf<String,org.json.JSONObject>()
+   for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue;val part=o.optString("part")
+    if(part.startsWith(numRef)&&part.length<=2){val old=secs[part];if(old==null||o.optString("body").length>old.optString("body").length)secs[part]=o}}
+   if(secs.isNotEmpty())return secs.entries.sortedBy{it.key}.joinToString("\n\n"){it.value.optString("title")+"\n"+it.value.optString("body")}}
   var best:org.json.JSONObject?=null;var bestScore=0
   for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
    val title=o.optString("title").lowercase();val topic=o.optString("topic").lowercase();val body=o.optString("body").lowercase()
-   var score=words.count{w->title.contains(w)}*3+words.count{w->topic.contains(w)}*2+words.count{w->body.contains(w)}
+   fun hit(text:String,w:String):Boolean{return text.contains(w)||(w.length>=5&&text.split(Regex("[^a-z0-9]+")).any{it.startsWith(w.take(5))})}
+   var score=words.count{w->hit(title,w)}*3+words.count{w->hit(topic,w)}*2+words.count{w->hit(body,w)}
+   if(words.size<=3&&title.contains("define"))score+=4
    if(partRef!=null&&o.optString("part")==partRef)score+=6
    if(score>bestScore){bestScore=score;best=o}}
   if(best!=null&&(bestScore>=6||(partRef!=null&&bestScore>=6))){
