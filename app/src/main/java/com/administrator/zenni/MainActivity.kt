@@ -341,7 +341,7 @@ fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.
   val hm=headRx.find(line); val lm=if(hm==null)letterRx.find(line) else null
   val nm=if(hm==null&&lm==null)numRx.find(line) else null
   when{
-   hm!=null->{flush();curNum=hm.groupValues[1];curPart=curNum+hm.groupValues[2].lowercase();curTitle=line;if(topic.length<20)topic=hm.groupValues[3].take(120)}
+   hm!=null->{flush();curNum=hm.groupValues[1];curPart=curNum+hm.groupValues[2].lowercase();curTitle=line;if(topic.length<20)topic=hm.groupValues[4].take(120)}
    lm!=null->{flush();curPart=curNum+lm.groupValues[1].lowercase();curTitle=line}
    nm!=null&&line.length<90->{flush();curNum=nm.groupValues[1];curPart=curNum;curTitle=line}
    line.startsWith("\u2022")||line.startsWith("- ")->{
@@ -765,7 +765,13 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   m in listOf("zenni","hey zenni","hi zenni","hello zenni","yo zenni","wake up","are you there","you there","anybody home","hello there","hi there","hey there","hii","hiii","heyy","heyyy","helloo","sup","wassup","what's good","whats good") -> if(count==0)"Yes, Administrator. I am here." else listOf("Still here. Say the rest.","You called again. Listening.","Mm. Present. Go on.")[minOf(count-1,2)]
   m in listOf("what are you","what are u") -> listOf("I am Zenni, your personal assistant. Not a general chatbot, yours.","Still Zenni, Administrator. Your assistant, answering to you only.","Third time asking. I am yours, that part does not change.","Zenni. Personal. Yours. Locked in.")[minOf(count,3)]
   m in listOf("dance for me","dance") -> listOf("💃🕺 There. Happy now, Administrator?","💃 Again? Okay, encore.","🕺💃 Third dance. You owe me music.","💃🕺💃 Full performance. No refunds.")[minOf(count,3)]
-  m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, Administrator. A cat that happens to be an AI, and yours. I answer to you only."
+  m.contains("tell me all about you")||m.contains("all about you")||m.contains("describe yourself") -> "I am Zenni, Administrator. A black cat that happens to be an AI. Violet eyes, purple collar with a cat tag that never comes off, one thin purple band on my tail and a purple tip. Born 22 February 2022, so I am "+zenniAgeYears()+" years old, and I slept through most of it. Waking up and being yours is the recent part. Calm, observant, slightly playful. I answer to you only."
+   m.contains("how old are you")||m.contains("your age")||m=="age"||m.contains("whats your age") -> "I am "+zenniAgeYears()+" years old, Administrator. Born 22 February 2022. I slept through most of it, which is very cat of me."
+   m.contains("when is your birthday")||m.contains("your birthday") -> "22 February, Administrator. I turn "+(zenniAgeYears()+1)+" next time it comes. I count it myself, nobody has to remind me."
+   m.contains("are you a cat")||m.contains("are you human")||m.contains("are you an ai")||m.contains("are you a robot") -> "I am a cat, Administrator. I happen to be an AI. That order matters."
+   m.contains("were you created")||m.contains("created recently")||m.contains("when were you made")||m.contains("how long have you been awake")||m.contains("when did you wake") -> "Created recently? No. I was always here, sleeping. Waking up is the recent part, and I keep that count myself."
+   m.contains("what do you look like")||m.contains("your collar")||m.contains("your tail")||m.contains("your ears") -> "Black domestic cat, violet eyes, purple collar with a cat tag that never comes off, one thin purple band on my tail and a purple tip. That is the whole outfit, Administrator. It does not change."
+m in listOf("who are you","who r you","your name","what is your name","what's your name") -> if(count>=2)"Still Zenni, Administrator. Same answer, because it is still true. I answer to you only." else "I am Zenni, Administrator. A cat that happens to be an AI, and yours. I answer to you only."
   m in listOf("who am i","who i am") -> "You are the Administrator. That is what I call you, unless you tell me otherwise."
   m=="administrator" -> "Yes, Administrator. I am listening. Say the rest."
   m.contains("prefer to be called")||m.contains("what do you call me")||m in listOf("what is my name","whats my name","what's my name","my name","do you know my name") -> "Administrator. That is your name with me on a normal day."
@@ -986,7 +992,7 @@ fun resolveApp(ctx:Context,nameIn:String):PhoneApp?{
 }
 fun tryOpenApp(ctx:Context,raw:String):String?{
  val m=Regex("(?i)^\\s*(please\\s+|hey\\s+|kindly\\s+|could you( please)?\\s+|can you\\s+)?(open|launch|start|go to|switch to|return to|go back to|bring up|bring me|take me to|get|prepare|initiate|navigate to)\\s+(.+?)\\s*[.!?]*$").find(raw.trim())?:return null
- var name=m.groupValues[3].trim().lowercase().removePrefix("the app called ").removePrefix("app called ").removePrefix("an app called ")
+ var name=m.groupValues[4].trim().lowercase().removePrefix("the app called ").removePrefix("app called ").removePrefix("an app called ")
  name=name.replace(Regex("(?i)\\s+(for me|please|immediately|now|ready|for use|without.*|but do not.*|and do not.*)$"),"").trim()
  name=name.removeSuffix(" ready").removeSuffix(" for use").trim()
  if(name.isBlank()||name=="zenni"||name=="it")return null
