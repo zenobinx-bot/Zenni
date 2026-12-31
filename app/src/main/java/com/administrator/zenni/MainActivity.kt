@@ -248,7 +248,7 @@ suspend fun testBrain(url:String,model:String,key:String):String{
 suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,geminiKey:String="",history:List<Msg>,ask:String,memory:String="",deepSearch:Boolean=false):String?{
  val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Gemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","gemini-3.5-flash-lite",geminiKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.3-70b-instruct-fp8-fast",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
  if(keys.isEmpty())return null
- val brief="ZENNI BRIEF. You are answering for Administrator through Zenni. Administrator request and material:\n"+ask+"\n\nINSTRUCTIONS: 1) The material may contain questions (exam, homework, screenshot text). Those questions ARE the task: answer them using your own knowledge. Never refuse because answers are not written in the material. 2) If Administrator did not specify which question, answer ALL of them, numbered to match. 3) Be detailed and exam-ready: definitions first, then points, examples where useful, respect marks shown (more marks = more detail). 4) Simple clear English. Short paragraphs. Bold key terms. 5) Never mention briefs, maps, keys, models or comparing. Speak as Zenni. 6) If something is truly unreadable or missing, say exactly what is missing and answer the rest anyway."
+ val brief="ZENNI BRIEF. You are answering for Administrator through Zenni. Administrator request and material:\n"+ask+"\n\nINSTRUCTIONS: 1) The material may contain questions (exam, homework, screenshot text). Those questions ARE the task: answer them using your own knowledge. Never refuse because answers are not written in the material. 2) If Administrator did not specify which question, answer ALL of them, numbered to match. 3) Be detailed and exam-ready: definitions first, then points, examples where useful, respect marks shown: roughly 2 to 3 sentences of explanation plus an example for every 2 marks. A 7-mark part needs developed points, not one-line bullets. A 10-mark definition needs definition, key features, and example. 4) Simple clear English. Short paragraphs. Bold key terms. 5) Never mention briefs, maps, keys, models or comparing. Speak as Zenni. 6) If something is truly unreadable or missing, say exactly what is missing and answer the rest anyway."
  if(!deepSearch){for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent your question to "+k.name+" ("+k.model+").");val r=callBrain(k,history,brief,memory);if(r!=null){BrainLog.steps.add(k.name+" answered|"+k.name+" replied, so I used that answer and stopped. No need to waste the other keys.");return r};BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer, so I moved to the next key silently.")};return null}
  val answers=mutableListOf<String>();for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent "+k.name+" a detailed brief separately, so I can compare answers.");val r=callBrain(k,history,brief,memory);if(r!=null){answers.add(r);BrainLog.steps.add(k.name+" answered|Got an answer from "+k.name+" to compare.")}else BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer in this deep search.")}
  if(answers.isEmpty())return null;if(answers.size==1)return answers[0]
@@ -274,13 +274,65 @@ fun loadKnowledge(ctx:Context):String{return try{val raw=ctx.getSharedPreference
  val clean=raw.split("\n").filter{val l=it.lowercase();l.isNotBlank()&&!l.contains("provided to youtube")&&!l.contains("universal music")&&!l.contains("who are youn")&&!l.contains("q: who are you")&&!l.contains("missing from the provided material")&&!l.contains("no answer can be given")&&!l.endsWith("a: null")}.joinToString("\n")
  if(clean!=raw)ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE).edit().putString("items",clean).apply()
  clean}catch(e:Exception){""}}
-fun saveKnowledge(ctx:Context,q:String,a:String){if(a.isBlank()||a.trim()=="null"||a.lowercase().contains("missing from the provided material")||a.lowercase().contains("no answer can be given"))return;try{
+fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.trim()=="null"||a.lowercase().contains("missing from the provided material")||a.lowercase().contains("no answer can be given"))return;try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
- val entry="Q: "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(1500)
- if(old.contains(entry.take(80)))return
- val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()}).take(80)
- p.edit().putString("items",items.joinToString("\n")).apply()}catch(e:Exception){}}
+ val entry="Q: [chat:"+chatId+"] "+q.take(200)+" A: "+a.replace(Regex("\s+")," ").take(6000)
+ val items=(listOf(entry)+old.split("
+").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(40)
+ p.edit().putString("items",items.joinToString("
+")).apply()
+ // Split into parts: each numbered/lettered section and each bullet point stored separately
+ val partsPrefs=ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE)
+ val arr=try{org.json.JSONArray(partsPrefs.getString("parts","[]"))}catch(e:Exception){org.json.JSONArray()}
+ val clean=a.replace("**","")
+ val lines=clean.lines().map{it.trim()}.filter{it.isNotEmpty()}
+ val headRx=Regex("^(\d+)\s*[.)]?\s*\(?([a-zA-Z])\)\s*[.)]?\s*(.*)$")
+ val numRx=Regex("^(\d+)\s*[.)]\s+(.{3,80})$")
+ var topic=q.take(120); var curPart=""; var curTitle=""; val curBody=StringBuilder()
+ fun flush(){if(curTitle.isNotBlank()&&curBody.isNotBlank()){
+   val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part",curPart);o.put("title",curTitle.take(160));o.put("body",curBody.toString().trim().take(3000))
+   // replace same part+title
+   val kept=org.json.JSONArray();for(i in 0 until arr.length()){val x=arr.optJSONObject(i)?:continue;if(!(x.optString("part")==curPart&&x.optString("title")==curTitle.take(160)))kept.put(x)}
+   kept.put(o);while(kept.length()>300)kept.remove(0)
+   // copy back
+   while(arr.length()>0)arr.remove(0);for(i in 0 until kept.length())arr.put(kept.get(i))
+  };curBody.clear()}
+ for(line in lines){
+  val hm=headRx.find(line); val nm=if(hm==null)numRx.find(line) else null
+  when{
+   hm!=null->{flush();curPart=hm.groupValues[1]+hm.groupValues[2].lowercase();curTitle=line;if(topic.length<20)topic=hm.groupValues[3].take(120)}
+   nm!=null&&line.length<90->{flush();curPart=nm.groupValues[1];curTitle=line}
+   line.startsWith("•")||line.startsWith("- ")->{
+     val point=line.removePrefix("•").removePrefix("- ").trim()
+     val dash=point.indexOf(" – "); val dash2=point.indexOf(" - ")
+     val cut=if(dash>0)dash else dash2
+     if(cut>2){val pt=point.substring(0,cut).trim();val pb=point.substring(cut+3).trim()
+       val o=org.json.JSONObject();o.put("topic",topic+" "+curTitle);o.put("chat",chatId);o.put("part",curPart);o.put("title",pt.take(160));o.put("body",pb.take(1500));arr.put(o)}
+     curBody.append(line).append("
+")}
+   else->curBody.append(line).append("
+")}}
+ flush()
+ if(curTitle.isBlank()){val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part","");o.put("title",q.take(160));o.put("body",clean.take(3000));arr.put(o)}
+ while(arr.length()>300)arr.remove(0)
+ partsPrefs.edit().putString("parts",arr.toString()).apply()
+}catch(e:Exception){}}
+
+fun forgetChatMemory(ctx:Context,chatId:Int,msgs:List<Msg>){try{
+ val joined=msgs.joinToString("\n"){it.text}
+ val pp=ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE)
+ val arr=try{org.json.JSONArray(pp.getString("parts","[]"))}catch(e:Exception){org.json.JSONArray()}
+ val kept=org.json.JSONArray()
+ for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+  val body=o.optString("body");val title=o.optString("title")
+  val mine=o.optInt("chat",-1)==chatId||(body.length>40&&joined.contains(body.take(60)))||(title.length>15&&joined.contains(title))
+  if(!mine)kept.put(o)}
+ pp.edit().putString("parts",kept.toString()).apply()
+ val kp=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
+ val items=(kp.getString("items","")?:"").split("\n").filter{it.isNotBlank()&&!it.contains("[chat:"+chatId+"]")&&!(it.substringAfter(" A: ").length>40&&joined.contains(it.substringAfter(" A: ").take(60)))}
+ kp.edit().putString("items",items.joinToString("\n")).apply()
+}catch(e:Exception){}}
 
 fun stripHtml(h:String):String{return h.replace(Regex("(?is)<script.*?</script>")," ").replace(Regex("(?is)<style.*?</style>")," ")
  .replace(Regex("<[^>]+>")," ").replace("&amp;","&").replace("&quot;","\"").replace("&#x27;","'").replace("&lt;","<").replace("&gt;",">").replace("&nbsp;"," ")
@@ -304,30 +356,34 @@ suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
  }catch(e:Exception){}
  out.toString().take(4000)}}
 fun recallKnowledge(ctx:Context,q:String):String?{
- val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
- val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","birthday","age","debut","song","first")
+ val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","birthday","age","debut","song","first","answer","number","question","questions","define","term","explain","list","discuss","describe","part","give","show","again","that","this","from","with","for","and","are","was","were")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
+ val partRef=Regex("(\d+)\s*\(?([a-z])\)?\b").find(q.lowercase())?.let{it.groupValues[1]+it.groupValues[2]}
+ // Search separated parts first
+ try{val arr=org.json.JSONArray(ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE).getString("parts","[]"))
+  var best:org.json.JSONObject?=null;var bestScore=0
+  for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   val title=o.optString("title").lowercase();val topic=o.optString("topic").lowercase();val body=o.optString("body").lowercase()
+   var score=words.count{w->title.contains(w)}*3+words.count{w->topic.contains(w)}*2+words.count{w->body.contains(w)}
+   if(partRef!=null&&o.optString("part")==partRef)score+=6
+   if(score>bestScore){bestScore=score;best=o}}
+  if(best!=null&&(bestScore>=6||(partRef!=null&&bestScore>=6))){
+   val t=best.optString("title");val b=best.optString("body")
+   return if(b.startsWith(t.take(30)))b else t+"
+"+b}
+ }catch(e:Exception){}
  if(words.isEmpty())return null
+ val items=loadKnowledge(ctx).split("
+").filter{it.isNotBlank()};if(items.isEmpty())return null
  var best:String?=null;var bestScore=0
  for(it in items){val low=it.lowercase();val qpart=low.substringBefore(" a: ")
-  if(words.none{w->qpart.contains(w)})continue
+  if(words.none{w->qpart.contains(w)||low.contains(w)})continue
   val score=words.count{w->low.contains(w)}
   if(score>bestScore){bestScore=score;best=it}}
  val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
  if(best!=null&&(bestScore>=minOf(words.size,2)||(asksMemory&&bestScore>=1))){
-  val a=best.substringAfter(" A: ","");if(a.isNotBlank()){
-   val low=q.lowercase()
-   val keys=when{low.contains("born")||low.contains("birth")||low.contains("age")->listOf("born","birth")
-    low.contains("first")||low.contains("debut")->listOf("debut","first")
-    low.contains("where")->listOf("born in","from","in ")
-    low.contains("song")->listOf("song","debut","single")
-    else->emptyList()}
-   if(keys.isNotEmpty()){val sentences=a.split(Regex("(?<=[.!?])\\s+"))
-    val hit=sentences.firstOrNull{sen->keys.any{k->sen.lowercase().contains(k)}}
-    if(hit!=null)return hit.trim().take(300)}
-   return a.take(400)}}
+  val a=best.substringAfter(" A: ","");if(a.isNotBlank())return a.take(2000)}
  return null}
-
 
 
 object ZenniVoice{
@@ -364,7 +420,7 @@ fun breakdownIntent(raw:String):IntentRead{
  val scores=mutableMapOf<String,Int>()
  fun add(k:String,v:Int,why:String){scores[k]=(scores[k]?:0)+v;signals.add(why)}
  var target=""
- val meanMatch=Regex("(?:what does|what do) ([a-z][a-z'-]*) mean|meaning of ([a-z][a-z'-]*)|define ([a-z][a-z'-]*)|definition of ([a-z][a-z'-]*)").find(t)
+ val meanMatch=Regex("(?:what does|what do) ([a-z][a-z'-]*) mean|meaning of ([a-z][a-z'-]*)|define (?:the term |the |term )?([a-z][a-z'-]*)|definition of ([a-z][a-z'-]*)").find(t)
  if(meanMatch!=null){target=meanMatch.groupValues.drop(1).firstOrNull{it.isNotBlank()}?:"";add("dictionary",90,"asks for a meaning")}
  if(words.size==1&&words[0].all{it.isLetter()}&&!isKnownWord(words[0])){target=words[0];add("dictionary",70,"single uncommon word with no other signal, most likely wants its meaning")}
  if(words.size==1&&isKnownWord(words[0]))add("conversation",75,"single known word, treated as talk or a command, not a dictionary lookup")
@@ -531,6 +587,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    if(fill)drawCircle(color,w*r,Offset(w*cx,h*cy))
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
+   "forgetcat"->{line(.22f,.38f,.20f,.16f);line(.20f,.16f,.40f,.28f);line(.60f,.28f,.80f,.16f);line(.80f,.16f,.78f,.38f);line(.78f,.38f,.84f,.58f);line(.84f,.58f,.70f,.78f);line(.70f,.78f,.42f,.84f);line(.42f,.84f,.24f,.74f);line(.24f,.74f,.16f,.56f);line(.16f,.56f,.22f,.38f);line(.40f,.28f,.60f,.28f);line(.62f,.62f,.90f,.90f);line(.90f,.62f,.62f,.90f)}
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
    "edit"->{line(.14f,.36f,.14f,.86f);line(.14f,.86f,.64f,.86f);line(.64f,.86f,.64f,.52f);line(.14f,.36f,.40f,.36f);line(.58f,.10f,.90f,.42f);line(.90f,.42f,.50f,.82f);line(.50f,.82f,.34f,.86f);line(.34f,.86f,.38f,.70f);line(.38f,.70f,.58f,.10f);line(.38f,.70f,.50f,.82f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
@@ -592,7 +649,7 @@ class MainActivity:ComponentActivity(){
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
+ var showSettings by remember{mutableStateOf(false)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
  var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var test4 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}; var testMsg4 by remember{mutableStateOf("")}
@@ -658,7 +715,9 @@ class MainActivity:ComponentActivity(){
   if(chats.none{!it.archived})newChat(false)
   else if(wasCurrent)currentId=chats.first{!it.archived}.id}
  fun send(spoken:String?=null){
-  val imgMap=attachedMap
+  val followWords=(spoken?:input).lowercase()
+  val imgMap=if(attachedMap.isNotBlank())attachedMap else if(lastImageMap.isNotBlank()&&(followWords.contains("answer")||followWords.contains("question")||followWords.contains("that")||followWords.any{it.isDigit()}))lastImageMap else ""
+  if(attachedMap.isNotBlank()&&attachedMap!="NO_TEXT_FOUND")lastImageMap=attachedMap
   val typedRaw=(spoken?:input).trim()
   val typed=if(typedRaw.isEmpty()&&imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")"Look at this image and tell me what it says" else typedRaw
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
@@ -698,15 +757,18 @@ class MainActivity:ComponentActivity(){
     if(nameMatch!=null)profile.edit().putString("realName",nameMatch.groupValues[1].trim().split(" ").joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}).apply()
     val repeatAsk=t.lowercase().trim().trim('.','!','?') in listOf("again","say that again","say it again","repeat that","repeat","speak that","read that","say that","say what you just said again","say what you just say again","say what you said again","what did you just say","what did you say")
     val prevAnswer=chat.msgs.lastOrNull{!it.user}?.text
+     val prevUserAsk=chat.msgs.filter{it.user}.dropLast(1).lastOrNull()?.text?.lowercase()?.trim()
+     val sameAskRepeat=prevAnswer!=null&&prevUserAsk!=null&&prevUserAsk==t.lowercase().trim()&&imgMap.isBlank()
     val profileAnswer=when{
-     repeatAsk&&prevAnswer!=null->prevAnswer
+     (repeatAsk||sameAskRepeat)&&prevAnswer!=null->prevAnswer
      t.lowercase().contains("my real name")&&!t.lowercase().contains("is ")&&profile.getString("realName","")!!.isNotBlank()->"Your real name is "+profile.getString("realName","")+". I will not call you that on a normal day, Administrator."
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
     val local=profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
     val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
-     val needsDeep=read.chosen!="dictionary"&&(deepSearch||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
+     val conceptAsk=Regex("^(define|explain|discuss|describe|list|outline|compare|differentiate)\\b").containsMatchIn(t.lowercase().trim())&&t.trim().split(Regex("\\s+")).size>=3
+     val needsDeep=(conceptAsk||read.chosen!="dictionary")&&(deepSearch||conceptAsk||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
     val steps=mutableListOf<String>()
     steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
     steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
@@ -715,7 +777,7 @@ class MainActivity:ComponentActivity(){
     val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
-    val recalled=if(confirm==null&&!isCreate&&needsDeep)recallKnowledge(ctx,contextQ) else null
+    val recalled=if(confirm==null&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
@@ -724,7 +786,8 @@ class MainActivity:ComponentActivity(){
     if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
     else if(needsDeep&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
     BrainLog.steps=mutableListOf()
-    val dictAnswer=if(read.chosen=="dictionary"&&read.target.isNotBlank())dictionaryLookup(ctx,read.target) else null
+    val definePhrase=t.lowercase().replace(Regex("^define (the term |the |term )?"),"").trim()
+     val dictAnswer=if(read.chosen=="dictionary"&&read.target.length>2&&read.target!="the"&&(!t.lowercase().startsWith("define")||definePhrase.split(Regex("\\s+")).size<=1))dictionaryLookup(ctx,read.target) else null
     if(dictAnswer!=null)steps.add("Dictionary|Looked up \""+read.target+"\" in my dictionary and saved it, so next time is offline.")
     val screenAsk=listOf("look at my screen","what is this","what am i looking at","see my screen","read my screen").any{lowT.contains(it)}
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
@@ -739,7 +802,7 @@ class MainActivity:ComponentActivity(){
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
-    if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
+    if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
     if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  sendRef.value={send(it)}
@@ -794,9 +857,22 @@ class MainActivity:ComponentActivity(){
     Orb(48.dp)
     Box(Modifier.width(10.dp)); Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=10.sp)
     Spacer(Modifier.weight(1f))
+    CircleIcon("forgetcat",if(dark)GoldLight else Color(0xFF2A1850),dark){showForget=true};Spacer(Modifier.width(8.dp))
     CircleIcon("newchat",if(dark)GoldLight else Color(0xFF2A1850),dark){newChat()}
    }
    HorizontalDivider(color=Color(0xFF32205C))
+   if(showForget){
+    Box(Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(20.dp)).background(panel).border(1.dp,Color(0xFF4C3480),RoundedCornerShape(20.dp)).padding(18.dp)){
+     Column{
+      Text("Forget this chat?",color=fg,fontSize=18.sp,fontWeight=FontWeight.Bold)
+      Spacer(Modifier.height(8.dp))
+      Text("I will delete this chat and everything I saved from it. Other chats stay.",color=muted,lineHeight=21.sp)
+      Spacer(Modifier.height(16.dp))
+      Row{
+       Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).border(2.dp,Color(0xFF22C55E),RoundedCornerShape(14.dp)).clickable{showForget=false}.padding(vertical=13.dp),contentAlignment=Alignment.Center){Text("Cancel",color=Color(0xFF22C55E),fontWeight=FontWeight.Bold)}
+       Spacer(Modifier.width(12.dp))
+       Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFFDC2626)).clickable{showForget=false;forgetChatMemory(ctx,chat.id,chat.msgs.toList());lastImageMap="";input="";deleteChat(chat)}.padding(vertical=13.dp),contentAlignment=Alignment.Center){Text("Continue",color=Color.White,fontWeight=FontWeight.Bold)}
+      }}}}
    Box(Modifier.weight(1f).fillMaxWidth()){
     if(chat.msgs.isEmpty()){
      Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
