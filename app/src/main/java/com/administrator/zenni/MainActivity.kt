@@ -492,8 +492,44 @@ suspend fun ocrImageMap(ctx:Context,uri:Uri):String{
 }
 
 
+
+fun extractPdfTextLayer(bytes:ByteArray):String{
+ val raw=String(bytes,Charsets.ISO_8859_1);val out=StringBuilder();var idx=0
+ fun clean(t:String):String{var r=t.replace("\\(","(").replace("\\)",")").replace("\\\\","\\")
+  r=Regex("\\\\n|\\\\r").replace(r," ");r=Regex("\\\\([0-7]{3})").replace(r){it.groupValues[1].toInt(8).toChar().toString()};return r}
+ while(true){val st=raw.indexOf("stream",idx);if(st<0)break
+  var ds=st+6;if(ds<raw.length&&raw[ds]=='\r')ds++;if(ds<raw.length&&raw[ds]=='\n')ds++
+  val en=raw.indexOf("endstream",ds);if(en<0)break
+  if(raw.substring(maxOf(0,st-250),st).contains("EmbeddedFile")){idx=en+9;continue}
+  val chunk=bytes.copyOfRange(ds,en)
+  fun inflate(b:ByteArray):ByteArray?=try{java.util.zip.InflaterInputStream(java.io.ByteArrayInputStream(b)).readBytes()}catch(e:Exception){null}
+  fun ascii85(b:ByteArray):ByteArray{val t=String(b,Charsets.ISO_8859_1).replace("<~","").replace("~>","").filter{!it.isWhitespace()}
+   val o=java.io.ByteArrayOutputStream();var i=0
+   while(i<t.length){if(t[i]=='z'){o.write(byteArrayOf(0,0,0,0));i++;continue}
+    val grp=t.substring(i,minOf(i+5,t.length));var v=0L;for(c in grp)v=v*85+(c.code-33)
+    for(k in 0 until 5-grp.length)v=v*85+84
+    val n=if(grp.length<5)grp.length-1 else 4
+    for(k in 0 until n)o.write(((v shr (24-8*k)) and 255).toInt());i+=5}
+   return o.toByteArray()}
+  val data=inflate(chunk)?:inflate(ascii85(chunk))?:chunk
+  val txt=String(data,Charsets.ISO_8859_1)
+  if(txt.contains("Tj")||txt.contains("TJ")){
+   for(m in Regex("\\((?:\\\\.|[^\\\\()])*\\)\\s*Tj").findAll(txt))out.append(clean(m.value.substring(1,m.value.lastIndexOf(')')))).append("\n")
+   for(m in Regex("\\[((?:\\\\.|[^\\]])*)\\]\\s*TJ").findAll(txt)){
+    val parts=Regex("\\((?:\\\\.|[^\\\\()])*\\)").findAll(m.groupValues[1]).map{clean(it.value.drop(1).dropLast(1))}.joinToString("")
+    if(parts.isNotBlank())out.append(parts).append("\n")}
+   for(m in Regex("<([0-9A-Fa-f\\s]{4,})>\\s*Tj").findAll(txt)){
+    val hex=m.groupValues[1].replace(Regex("\\s"),"");val sb=StringBuilder()
+    var i=0;while(i+3<hex.length){val code=hex.substring(i,i+4).toIntOrNull(16)?:0;if(code in 32..126)sb.append(code.toChar());i+=4}
+    if(sb.isNotBlank())out.append(sb).append("\n")}}
+  idx=en+9}
+ return out.toString().trim()}
+
 suspend fun readPdfText(ctx:Context,uri:Uri):String{
- return try{withContext(Dispatchers.IO){
+ return try{
+  val layer=withContext(Dispatchers.IO){try{ctx.contentResolver.openInputStream(uri)?.use{extractPdfTextLayer(it.readBytes())}}catch(e:Exception){null}}?:""
+  if(layer.count{it.isLetter()}>80)return "--- PAGE 1 ---\n"+layer
+  withContext(Dispatchers.IO){
   val fd=ctx.contentResolver.openFileDescriptor(uri,"r")?:return@withContext ""
   val renderer=android.graphics.pdf.PdfRenderer(fd)
   val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -505,14 +541,14 @@ suspend fun readPdfText(ctx:Context,uri:Uri):String{
     recognizer.process(InputImage.fromBitmap(bmp,0)).addOnSuccessListener{if(cont.isActive)cont.resume(it)}.addOnFailureListener{if(cont.isActive)cont.resume(null)}}
    out.append("\n--- PAGE ").append(p+1).append(" ---\n").append(result?.text?:"").append("\n");bmp.recycle()}
   if(renderer.pageCount>30)out.append("\n[Only first 30 pages read]\n")
-  renderer.close();fd.close();out.toString().trim()}}catch(e:Exception){""}}
+  renderer.close();fd.close();val done=out.toString();if(done.count{it.isLetter()}<20)"" else done.trim()}}catch(e:Exception){""}}
 fun pdfHeadlines(pdf:String):List<String>{
- return pdf.lines().map{it.trim()}.filter{l->val letters=l.filter{it.isLetter()}
+ return pdf.lines().map{it.trim()}.filter{!it.startsWith("--- PAGE")}.filter{l->val letters=l.filter{it.isLetter()}
   (letters.length>3&&letters.all{it.isUpperCase()}&&l.length<120)||Regex("^\\d+(\\.\\d+)?\\s*\\(?[a-z]?\\)?\\s+.{4,80}$").matches(l)}}
 fun pickPdfSection(pdf:String,ask:String):Pair<String,String>{
  val lines=pdf.lines();val starts=mutableListOf<Int>()
  for(i in lines.indices){val l=lines[i].trim();val letters=l.filter{it.isLetter()}
-  if((letters.length>3&&letters.all{it.isUpperCase()}&&l.length<120)||Regex("^\\d+(\\.\\d+)?\\s*\\(?[a-z]?\\)?\\s+.{4,80}$").matches(l))starts.add(i)}
+  if(!l.startsWith("--- PAGE")&&((letters.length>3&&letters.all{it.isUpperCase()}&&l.length<120)||Regex("^\\d+(\\.\\d+)?\\s*\\(?[a-z]?\\)?\\s+.{4,80}$").matches(l)))starts.add(i)}
  if(starts.isEmpty())return "Whole PDF" to pdf.take(6000)
  val low=ask.lowercase();val secNum=Regex("(?:section|part|number|no\\.?|question)\\s*(\\d+(?:\\.\\d+)?\\s*\\(?[a-z]?\\)?)").find(low)?.groupValues?.get(1)?.replace(" ","")
  val stop=setOf("bring","out","give","show","from","pdf","section","part","under","what","does","explain","summarize","summarise","about","that","this","with","where","which","tell","read","answer","question","questions")
@@ -525,7 +561,7 @@ fun pickPdfSection(pdf:String,ask:String):Pair<String,String>{
   for(w in words){if(head.lowercase().contains(w))score+=10;if(body.contains(w))score+=1}
   if(score>bestScore){bestScore=score;best=st}}
  val idx=starts.indexOf(best);val end=if(idx+1<starts.size)starts[idx+1] else lines.size
- return lines[best].trim() to lines.subList(best,end).joinToString("\n").trim().take(7000)}
+ return lines[best].trim() to lines.subList(best,end).filter{!it.trim().startsWith("--- PAGE")}.joinToString("\n").trim().take(7000)}
 
 fun emojiReply(msg:String,count:Int):String?{
  val groups=listOf(
@@ -880,10 +916,10 @@ class MainActivity:ComponentActivity(){
     steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
     val lowT=t.lowercase()
     val pdfText=chatPdf[genChat]?:"";val pdfName=chatPdfName[genChat]?:"your PDF"
-    val pdfInChat=pdfText.isNotBlank()&&(sentPdfText.isNotBlank()||lowT.contains("pdf")||lowT.contains("section")||Regex("\\b\\d+\\s*\\(?[a-z]\\)\\b").containsMatchIn(lowT))
+    val pdfInChat=pdfText.isNotBlank()&&(sentPdfText.isNotBlank()||lowT.contains("pdf")||lowT.contains("section")||lowT.contains("what is it about")||lowT.contains("bring out")||lowT.contains("summar")||lowT.contains("explain it")||Regex("\\b\\d+\\s*\\(?[a-z]\\)\\b").containsMatchIn(lowT))
     val pdfSave=pdfInChat&&(lowT.contains("save this")||lowT.contains("remember this")||lowT.contains("save it")||lowT.contains("remember it"))
     val pdfBring=pdfInChat&&!pdfSave&&listOf("bring out","give me","show me","what is under","list the headlines","list all","how many pages","what page").any{lowT.contains(it)}
-    val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question").any{lowT.contains(it)})
+    val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question","about").any{lowT.contains(it)})
     val pdfPicked=if(pdfInChat)pickPdfSection(pdfText,t) else "" to ""
     val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
     val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
