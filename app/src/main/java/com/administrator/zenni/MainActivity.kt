@@ -380,7 +380,27 @@ fun stripHtml(h:String):String{return h.replace(Regex("(?is)<script.*?</script>"
 fun fetchUrl(u:String):String{return try{val c=URL(u).openConnection() as HttpURLConnection
  c.connectTimeout=12000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0 (Android) Zenni/1.0")
  if(c.responseCode in 200..299)c.inputStream.bufferedReader().readText() else ""}catch(e:Exception){""}}
-suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
+suspend fun tavilySearch(q:String,key:String):String{return withContext(Dispatchers.IO){
+ if(key.isBlank())return@withContext ""
+ try{
+  val body=org.json.JSONObject().put("query",q.take(400)).put("search_depth","advanced").put("max_results",6).put("include_answer",false).put("include_raw_content",false)
+  val con=URL("https://api.tavily.com/search").openConnection() as HttpURLConnection
+  con.requestMethod="POST";con.doOutput=true;con.connectTimeout=20000;con.readTimeout=45000
+  con.setRequestProperty("Content-Type","application/json");con.setRequestProperty("Authorization","Bearer "+key.filter{!it.isWhitespace()})
+  con.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+  val code=con.responseCode;val text=(if(code in 200..299)con.inputStream else con.errorStream)?.bufferedReader()?.readText()?:return@withContext ""
+  if(code !in 200..299)return@withContext ""
+  val arr=org.json.JSONObject(text).optJSONArray("results")?:return@withContext ""
+  val out=StringBuilder()
+  for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   out.append("Source: ").append(o.optString("title")).append(" | ").append(o.optString("url"))
+   val d=o.optString("published_date");if(d.isNotBlank()&&d!="null")out.append(" | ").append(d)
+   out.append("\n").append(o.optString("content").replace(Regex("\\s+")," ").take(900)).append("\n\n")}
+  out.toString().take(7000)
+ }catch(e:Exception){""}}}
+suspend fun webSearch(q:String,tavilyKey:String=""):String{
+ val tv=tavilySearch(q,tavilyKey);if(tv.isNotBlank())return tv
+ return withContext(Dispatchers.IO){
  val out=StringBuilder()
  try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
   val ddg=fetchUrl("https://html.duckduckgo.com/html/?q="+enc)
@@ -1160,10 +1180,11 @@ class MainActivity:ComponentActivity(){
  var showSettings by remember{mutableStateOf(false)}; var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
- var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var test4 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}; var testMsg4 by remember{mutableStateOf("")}
+  var tavilyKey by remember{mutableStateOf(keyPrefs.getString("tavily","")?:"")}
+ var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var test4 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}; var testMsg4 by remember{mutableStateOf("")}; var test5 by remember{mutableStateOf(0)}; var testMsg5 by remember{mutableStateOf("")}
   var textSize by remember{mutableStateOf(saved?.textSize?:16f)}
  val ctx0=LocalContext.current
- LaunchedEffect(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey){if(groqKey.isNotBlank()||openRouterKey.isNotBlank()||cloudflareToken.isNotBlank()||geminiKey.isNotBlank())keyPrefs.edit().putString("groq",groqKey).putString("openrouter",openRouterKey).putString("cloudflare",cloudflareToken).putString("account",cloudflareAccount).putString("gemini",geminiKey).apply()}
+ LaunchedEffect(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,tavilyKey){if(groqKey.isNotBlank()||openRouterKey.isNotBlank()||cloudflareToken.isNotBlank()||geminiKey.isNotBlank()||tavilyKey.isNotBlank())keyPrefs.edit().putString("groq",groqKey).putString("openrouter",openRouterKey).putString("cloudflare",cloudflareToken).putString("account",cloudflareAccount).putString("gemini",geminiKey).putString("tavily",tavilyKey).apply()}
   val reminders=remember{mutableStateListOf<Reminder>().apply{addAll(loadReminders(ctx0))}}
  var nowMs by remember{mutableStateOf(System.currentTimeMillis())}
  var greetedHour by remember{mutableStateOf(-1)}
@@ -1303,9 +1324,9 @@ class MainActivity:ComponentActivity(){
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
-    val web0=if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
-    val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj) else web0} else web0
-    if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
+    val web0=if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
+    val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
+    if(web.isNotBlank())steps.add("Searching the web myself|I searched the live web for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
     else if((needsDeep||pdfAskQ)&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
     BrainLog.steps=mutableListOf()
     val definePhrase=t.lowercase().replace(Regex("^define (the term |the |term )?"),"").trim()
@@ -1743,6 +1764,9 @@ class MainActivity:ComponentActivity(){
      Spacer(Modifier.height(14.dp)); Text("Key 4 \u00b7 Gemini key",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
      Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(geminiKey,{geminiKey=it;test4=0;testMsg4=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(geminiKey.isEmpty())Text("Paste Gemini key",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test4==2)Color(0xFF1E7A46) else if(test4==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test4!=1){test4=1;testMsg4="";scope.launch{val r=testBrain("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","gemini-3.5-flash-lite",geminiKey);if(r=="OK"){test4=2;testMsg4="Connected"}else{test4=3;testMsg4=r}}}},contentAlignment=Alignment.Center){Text(if(test4==2)"\u2713" else if(test4==3)"\u2715" else if(test4==1)"\u2026" else "Test",color=Cream,fontSize=if(test4==0)13.sp else 20.sp,fontWeight=FontWeight.Bold)}}
      if(testMsg4.isNotEmpty())Text(testMsg4,color=if(test4==2)Color(0xFF4ADE80) else Color(0xFFF87171),fontSize=13.sp,modifier=Modifier.padding(top=6.dp))
+      Spacer(Modifier.height(14.dp)); Text("Key 5 \u00b7 Tavily search key (my eyes on the web)",color=accent,fontSize=14.sp); Spacer(Modifier.height(6.dp))
+      Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).padding(16.dp)){BasicTextField(tavilyKey,{tavilyKey=it;test5=0;testMsg5=""},Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),textStyle=TextStyle(color=fg,fontSize=16.sp),decorationBox={if(tavilyKey.isEmpty())Text("Paste Tavily key, starts with tvly-",color=muted);it()})};Box(Modifier.width(10.dp));Box(Modifier.size(52.dp).clip(CircleShape).background(if(test5==2)Color(0xFF1E7A46) else if(test5==3)Color(0xFF8C2B2B) else Panel2).clickable{if(test5!=1){test5=1;testMsg5="";scope.launch{val r=tavilySearch("latest Android version",tavilyKey);if(r.isNotBlank()){test5=2;testMsg5="Search works. I can see the live web now."}else{test5=3;testMsg5="Search did not answer. Check the key and your data."}}}}){Text(if(test5==1)"..." else "Test",color=Cream,modifier=Modifier.align(Alignment.Center))}}
+      if(testMsg5.isNotEmpty())Text(testMsg5,color=if(test5==2)Color(0xFF4ADE80) else Color(0xFFF87171),fontSize=13.sp,modifier=Modifier.padding(top=6.dp))
      Spacer(Modifier.height(14.dp)); Text("Normal chat uses one key, switching silently if it fails. Every image and deep search: I brief all working keys, compare their answers, and write my own final answer.",color=muted,lineHeight=21.sp)
      Spacer(Modifier.height(22.dp))
     Row{Text("U S A G E",color=muted,fontSize=12.sp);Spacer(Modifier.weight(1f));Text("Used: 0 / Left: --",color=fg)}
