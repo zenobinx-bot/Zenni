@@ -1317,7 +1317,7 @@ class MainActivity:ComponentActivity(){
     val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question","about").any{lowT.contains(it)})
     val pdfPicked=if(pdfInChat)pickPdfSection(pdfText,t) else "" to ""
     val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
-    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
+    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
     val recalled=if(confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
