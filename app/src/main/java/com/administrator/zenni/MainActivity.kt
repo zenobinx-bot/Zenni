@@ -491,6 +491,42 @@ suspend fun ocrImageMap(ctx:Context,uri:Uri):String{
  }catch(e:Exception){""}
 }
 
+
+suspend fun readPdfText(ctx:Context,uri:Uri):String{
+ return try{withContext(Dispatchers.IO){
+  val fd=ctx.contentResolver.openFileDescriptor(uri,"r")?:return@withContext ""
+  val renderer=android.graphics.pdf.PdfRenderer(fd)
+  val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+  val out=StringBuilder();val total=minOf(renderer.pageCount,30)
+  for(p in 0 until total){val page=renderer.openPage(p)
+   val scale=1200f/page.width;val bmp=android.graphics.Bitmap.createBitmap(1200,(page.height*scale).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+   bmp.eraseColor(android.graphics.Color.WHITE);page.render(bmp,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);page.close()
+   val result=suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?> {cont->
+    recognizer.process(InputImage.fromBitmap(bmp,0)).addOnSuccessListener{if(cont.isActive)cont.resume(it)}.addOnFailureListener{if(cont.isActive)cont.resume(null)}}
+   out.append("\n--- PAGE ").append(p+1).append(" ---\n").append(result?.text?:"").append("\n");bmp.recycle()}
+  if(renderer.pageCount>30)out.append("\n[Only first 30 pages read]\n")
+  renderer.close();fd.close();out.toString().trim()}}catch(e:Exception){""}}
+fun pdfHeadlines(pdf:String):List<String>{
+ return pdf.lines().map{it.trim()}.filter{l->val letters=l.filter{it.isLetter()}
+  (letters.length>3&&letters.all{it.isUpperCase()}&&l.length<120)||Regex("^\\d+(\\.\\d+)?\\s*\\(?[a-z]?\\)?\\s+.{4,80}$").matches(l)}}
+fun pickPdfSection(pdf:String,ask:String):Pair<String,String>{
+ val lines=pdf.lines();val starts=mutableListOf<Int>()
+ for(i in lines.indices){val l=lines[i].trim();val letters=l.filter{it.isLetter()}
+  if((letters.length>3&&letters.all{it.isUpperCase()}&&l.length<120)||Regex("^\\d+(\\.\\d+)?\\s*\\(?[a-z]?\\)?\\s+.{4,80}$").matches(l))starts.add(i)}
+ if(starts.isEmpty())return "Whole PDF" to pdf.take(6000)
+ val low=ask.lowercase();val secNum=Regex("(?:section|part|number|no\\.?|question)\\s*(\\d+(?:\\.\\d+)?\\s*\\(?[a-z]?\\)?)").find(low)?.groupValues?.get(1)?.replace(" ","")
+ val stop=setOf("bring","out","give","show","from","pdf","section","part","under","what","does","explain","summarize","summarise","about","that","this","with","where","which","tell","read","answer","question","questions")
+ val words=low.split(Regex("[^a-z0-9]+")).filter{it.length>3&&it !in stop}
+ var best=starts[0];var bestScore=-1
+ for(si in starts.indices){val st=starts[si];val en=if(si+1<starts.size)starts[si+1] else lines.size
+  val head=lines[st].trim();val body=lines.subList(st,minOf(en,st+80)).joinToString(" ").lowercase()
+  var score=0
+  if(secNum!=null&&head.lowercase().replace(" ","").startsWith(secNum))score+=100
+  for(w in words){if(head.lowercase().contains(w))score+=10;if(body.contains(w))score+=1}
+  if(score>bestScore){bestScore=score;best=st}}
+ val idx=starts.indexOf(best);val end=if(idx+1<starts.size)starts[idx+1] else lines.size
+ return lines[best].trim() to lines.subList(best,end).joinToString("\n").trim().take(7000)}
+
 fun emojiReply(msg:String,count:Int):String?{
  val groups=listOf(
   listOf("😂","🤣") to listOf("😂 Okay that one got you. What is so funny, Administrator?","Still laughing? Now I need the story.","Third time. Whatever it is, it is winning. Share it.","You are gone. I will wait here laughing with you 😂","At this point we are just laughing at each other. I accept."),
@@ -707,7 +743,7 @@ class MainActivity:ComponentActivity(){
    val empty=chats.firstOrNull{it.msgs.isEmpty()&&!it.archived}
    if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
- var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}
+ var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
  var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
@@ -724,9 +760,14 @@ class MainActivity:ComponentActivity(){
  val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
  val listState=rememberLazyListState(); val ctx=LocalContext.current
  val imagePicker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->
-  if(uri!=null){attachedUri=uri.toString();attachedMap="";readingImage=true
-   scope.launch{val map=ocrImageMap(ctx,uri);attachedMap=map;readingImage=false
-    Toast.makeText(ctx,if(map=="NO_TEXT_FOUND")"I found no text in that image" else if(map.isBlank())"I could not read that image" else "Image read on your phone. Ask me about it.",Toast.LENGTH_LONG).show()}}}
+  if(uri!=null){attachedUri=uri.toString();attachedMap="";attachedPdfText="";attachedPdfName="";readingImage=true
+   scope.launch{val type=ctx.contentResolver.getType(uri)?:""
+    if(type.contains("pdf")){val txt=readPdfText(ctx,uri);attachedPdfText=txt
+     var nm="PDF";try{ctx.contentResolver.query(uri,null,null,null,null)?.use{c->if(c.moveToFirst()){val i=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);if(i>=0)nm=c.getString(i)?:"PDF"}}}catch(e:Exception){}
+     attachedPdfName=nm;readingImage=false
+     Toast.makeText(ctx,if(txt.isBlank())"I could not read that PDF" else "PDF read on your phone. Ask me about it.",Toast.LENGTH_LONG).show()}
+    else{val map=ocrImageMap(ctx,uri);attachedMap=map;readingImage=false
+     Toast.makeText(ctx,if(map=="NO_TEXT_FOUND")"I found no text in that image" else if(map.isBlank())"I could not read that image" else "Image read on your phone. Ask me about it.",Toast.LENGTH_LONG).show()}}}}
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
  var listening by remember{mutableStateOf(false)}
  val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))SpeechRecognizer.createSpeechRecognizer(ctx) else null}catch(e:Exception){null}}
@@ -780,9 +821,11 @@ class MainActivity:ComponentActivity(){
   val imgMap=if(attachedMap.isNotBlank())attachedMap else if(lastImageMap.isNotBlank()&&(followWords.contains("answer")||followWords.contains("question")||followWords.contains("that")||followWords.any{it.isDigit()}))lastImageMap else ""
   if(attachedMap.isNotBlank()&&attachedMap!="NO_TEXT_FOUND")lastImageMap=attachedMap
   val typedRaw=(spoken?:input).trim()
-  val typed=if(typedRaw.isEmpty()&&imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")"Look at this image and tell me what it says" else typedRaw
+  val sentPdfText=attachedPdfText;val sentPdfName=attachedPdfName
+  if(sentPdfText.isNotBlank()){chatPdf[chat.id]=sentPdfText;chatPdfName[chat.id]=sentPdfName}
+  val typed=if(typedRaw.isEmpty()&&sentPdfText.isNotBlank())"I posted a PDF" else if(typedRaw.isEmpty()&&imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")"Look at this image and tell me what it says" else typedRaw
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
-  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""; attachedUri=null; attachedMap=""
+  if(t.isEmpty())return; val sentPasted=pasted; input=""; pasted=""; attachedUri=null; attachedMap=""; attachedPdfText=""; attachedPdfName=""
   editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
   if(chat.msgs.isEmpty()&&chat.title=="New chat") chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
@@ -835,18 +878,24 @@ class MainActivity:ComponentActivity(){
     steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
     steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
     val lowT=t.lowercase()
-    val isCreate=pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
-    val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
+    val pdfText=chatPdf[genChat]?:"";val pdfName=chatPdfName[genChat]?:"your PDF"
+    val pdfInChat=pdfText.isNotBlank()&&(sentPdfText.isNotBlank()||lowT.contains("pdf")||lowT.contains("section")||Regex("\\b\\d+\\s*\\(?[a-z]\\)\\b").containsMatchIn(lowT))
+    val pdfSave=pdfInChat&&(lowT.contains("save this")||lowT.contains("remember this")||lowT.contains("save it")||lowT.contains("remember it"))
+    val pdfBring=pdfInChat&&!pdfSave&&listOf("bring out","give me","show me","what is under","list the headlines","list all","how many pages","what page").any{lowT.contains(it)}
+    val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question").any{lowT.contains(it)})
+    val pdfPicked=if(pdfInChat)pickPdfSection(pdfText,t) else "" to ""
+    val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
+    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
-    val recalled=if(confirm==null&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
+    val recalled=if(confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
-    val web0=if(needsDeep&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
+    val web0=if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t) else ""
     val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj) else web0} else web0
     if(web.isNotBlank())steps.add("Searching the web myself|I searched DuckDuckGo and Wikipedia for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
-    else if(needsDeep&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
+    else if((needsDeep||pdfAskQ)&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
     BrainLog.steps=mutableListOf()
     val definePhrase=t.lowercase().replace(Regex("^define (the term |the |term )?"),"").trim()
      val dictAnswer=if(read.chosen=="dictionary"&&read.target.length>2&&read.target!="the"&&(!t.lowercase().startsWith("define")||definePhrase.split(Regex("\\s+")).size<=1))dictionaryLookup(ctx,read.target) else null
@@ -855,11 +904,19 @@ class MainActivity:ComponentActivity(){
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
     if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
     if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")steps.add("Reading your image|Read the text and positions on your phone. The image itself was not sent and will not be saved; only this map and your words go to the key.")
-    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch||pdfAsk||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
+    val brain=if(!pdfBring&&!pdfSave&&(needsDeep||pdfAskQ||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAskQ)"PDF QUESTION. Administrator asked: "+t+"\n\nPicked part from the PDF named "+pdfName+" (only this part, picked by Zenni systems on the phone):\n"+pdfPicked.second+"\n\nAnswer Administrator question from this part first. Use web evidence if given to check accuracy. Own words, clear, headlines in full caps if needed. Never mention picking, keys or comparing." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch||pdfAsk||(pdfAskQ&&(lowT.contains("exam")||lowT.contains("marks")))||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
-    val rawR=confirm?:(if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"&&brain==null)"I read this from your image on your phone, Administrator:\n\n"+imgMap.lines().filter{it.startsWith("text at")}.joinToString("\n"){it.substringAfter(": ")}+"\n\nMy keys did not answer, so that is the raw text. The image itself was not saved." else null)?:(if(screenAsk&&screenMap.isBlank())"I cannot see your screen yet, Administrator. Turn on Zenni eyes: Settings inside me, then Accessibility, find Zenni and turn her on. Then ask me again from the app you want me to look at." else null)?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
+    val pdfLocal=when{
+     pdfSave->"Saved, Administrator. I broke "+pdfName+" down and saved it in detail, part by part, so future searches can pull any piece offline. This is the only way a PDF enters my memory, because you told me to."
+     pdfBring&&lowT.contains("headline")->"Here are the headlines in "+pdfName+", Administrator:\n\n"+pdfHeadlines(pdfText).joinToString("\n"){"\u2022 "+it}.ifBlank{"I found no clear headlines in it."}
+     pdfBring&&lowT.contains("how many pages")->pdfName+" has "+pdfText.split("--- PAGE").size.minus(1)+" pages that I read, Administrator."
+     pdfBring->"Here it is from "+pdfName+", Administrator. I picked it with my own systems, no key used:\n\n"+pdfPicked.second
+     sentPdfText.isNotBlank()&&!pdfAskQ->"I have read "+pdfName+" on your phone, Administrator. It has "+pdfText.split("--- PAGE").size.minus(1)+" pages and "+pdfHeadlines(pdfText).size+" headlines I can see. Ask me to bring out a section, or ask me something from it. I will not save it unless you say save this."
+     else->null}
+    if(pdfInChat)steps.add("PDF systems|I mapped "+pdfName+" on your phone, read your bubble, and picked: "+pdfPicked.first+". "+if(pdfBring||pdfSave)"No key needed for this." else if(pdfAskQ)"One key plus my web search for accuracy, unless it is exam work." else "Waiting for your instruction.")
+    val rawR=pdfLocal?:confirm?:(if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"&&brain==null)"I read this from your image on your phone, Administrator:\n\n"+imgMap.lines().filter{it.startsWith("text at")}.joinToString("\n"){it.substringAfter(": ")}+"\n\nMy keys did not answer, so that is the raw text. The image itself was not saved." else null)?:(if(screenAsk&&screenMap.isBlank())"I cannot see your screen yet, Administrator. Turn on Zenni eyes: Settings inside me, then Accessibility, find Zenni and turn her on. Then ask me again from the app you want me to look at." else null)?:dictAnswer?:recalled?:brain?:(if(cleanWeb.isNotBlank())cleanWeb
      else if(needsDeep)(if(groqKey.isBlank()&&openRouterKey.isBlank()&&cloudflareToken.isBlank()&&geminiKey.isBlank())local+"\n\nPaste your API keys in Settings and I will answer for real." else "All keys are down or finished for now, Administrator, and my web search found nothing either. I will answer locally until one returns.")
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
@@ -1036,11 +1093,11 @@ class MainActivity:ComponentActivity(){
       val bmp=remember(attachedUri){try{ctx.contentResolver.openInputStream(Uri.parse(attachedUri))?.use{BitmapFactory.decodeStream(it)}}catch(e:Exception){null}}
       if(bmp!=null)Image(bmp.asImageBitmap(),contentDescription="Attached image",modifier=Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),contentScale=ContentScale.Crop)
       Spacer(Modifier.width(10.dp))
-      Text(if(readingImage)"Reading image on your phone..." else if(attachedMap=="NO_TEXT_FOUND")"No text found in image" else "Image ready. Text read on phone, image will not be saved.",color=Cream,fontSize=13.sp,modifier=Modifier.weight(1f))
-      LineIcon("x",Cream,Modifier.size(18.dp).clickable{attachedUri=null;attachedMap=""})}
+      Text(if(readingImage)"Reading on your phone..." else if(attachedPdfText.isNotBlank())"PDF ready: "+attachedPdfName+". Not saved unless you say save this." else if(attachedMap=="NO_TEXT_FOUND")"No text found in image" else "Image ready. Text read on phone, image will not be saved.",color=Cream,fontSize=13.sp,modifier=Modifier.weight(1f))
+      LineIcon("x",Cream,Modifier.size(18.dp).clickable{attachedUri=null;attachedMap="";attachedPdfText="";attachedPdfName=""})}
      Spacer(Modifier.height(10.dp))}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom){
-     LineIcon("plus",accent,Modifier.size(26.dp).clickable{imagePicker.launch("image/*")}.padding(bottom=8.dp))
+     LineIcon("plus",accent,Modifier.size(26.dp).clickable{imagePicker.launch("*/*")}.padding(bottom=8.dp))
      Box(Modifier.width(10.dp))
      BasicTextField(input,{v->
        if(v.length-input.length>60&&v.length>80){val add=if(input.isNotEmpty()&&v.startsWith(input))v.removePrefix(input).trim() else v.trim();pasted=if(pasted.isEmpty())add else pasted+"\n\n"+add}else input=v},
