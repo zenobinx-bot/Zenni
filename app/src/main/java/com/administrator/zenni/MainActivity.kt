@@ -832,6 +832,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    "moon"->{val p=Path();p.arcTo(androidx.compose.ui.geometry.Rect(w*.16f,h*.10f,w*.84f,h*.90f),-55f,250f,false);p.arcTo(androidx.compose.ui.geometry.Rect(w*.40f,h*.04f,w*1.02f,h*.84f),125f,-245f,false);p.close();drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round))}
    "unpin"->{line(.5f,.12f,.5f,.55f);line(.28f,.30f,.72f,.30f);line(.34f,.55f,.66f,.55f);line(.5f,.55f,.5f,.90f);line(.18f,.84f,.84f,.16f)}
    "shield"->{line(.5f,.14f,.80f,.26f);line(.80f,.26f,.80f,.52f);line(.80f,.52f,.5f,.88f);line(.5f,.88f,.20f,.52f);line(.20f,.52f,.20f,.26f);line(.20f,.26f,.5f,.14f);line(.38f,.50f,.47f,.60f);line(.47f,.60f,.64f,.38f)}
+   "apps"->{line(.16f,.16f,.44f,.16f);line(.44f,.16f,.44f,.44f);line(.44f,.44f,.16f,.44f);line(.16f,.44f,.16f,.16f);line(.56f,.16f,.84f,.16f);line(.84f,.16f,.84f,.44f);line(.84f,.44f,.56f,.44f);line(.56f,.44f,.56f,.16f);line(.16f,.56f,.44f,.56f);line(.44f,.56f,.44f,.84f);line(.44f,.84f,.16f,.84f);line(.16f,.84f,.16f,.56f);line(.56f,.56f,.84f,.56f);line(.84f,.56f,.84f,.84f);line(.84f,.84f,.56f,.84f);line(.56f,.84f,.56f,.56f)}
    "doc"->{line(.28f,.12f,.62f,.12f);line(.62f,.12f,.76f,.28f);line(.76f,.28f,.76f,.88f);line(.76f,.88f,.28f,.88f);line(.28f,.88f,.28f,.12f);line(.38f,.42f,.66f,.42f);line(.38f,.58f,.66f,.58f);line(.38f,.72f,.56f,.72f)}
   }
  }
@@ -925,54 +926,176 @@ class ZenniNotifListener:NotificationListenerService(){
 fun notifAccessOn(ctx:Context):Boolean{
  val flat=android.provider.Settings.Secure.getString(ctx.contentResolver,"enabled_notification_listeners")?:""
  return flat.contains(ctx.packageName)}
-fun tryOpenApp(ctx:Context,raw:String):String?{
- val m=Regex("(?i)^\\s*(please\\s+)?(open|launch|start|go to)\\s+(.+?)\\s*[.!?]*$").find(raw.trim())?:return null
- var name=m.groupValues[3].trim().lowercase().removeSuffix(" app").trim()
- if(name.isBlank()||name=="zenni")return null
- val known=mapOf("whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","camera" to "com.android.camera","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps")
- var pkg=known[name]?:known.entries.filter{name.startsWith(it.key+" ")}.maxByOrNull{it.key.length}?.also{name=it.key}?.value
- if(pkg==null){try{
-  val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-  val apps=ctx.packageManager.queryIntentActivities(intent,0)
-  val hit=apps.firstOrNull{it.loadLabel(ctx.packageManager).toString().equals(name,true)}
-    ?:apps.firstOrNull{it.loadLabel(ctx.packageManager).toString().lowercase().contains(name)}
-  if(hit!=null){pkg=hit.activityInfo.packageName;name=hit.loadLabel(ctx.packageManager).toString()}
- }catch(e:Exception){}}
- if(pkg==null)return "I could not find an app called "+name+" on your phone, Administrator. Say its exact name as it shows under its icon."
+
+fun aliasPrefs(ctx:Context)=ctx.getSharedPreferences("zenni_aliases",Context.MODE_PRIVATE)
+fun aliasesFor(ctx:Context,pkg:String):List<String>=(aliasPrefs(ctx).getString(pkg,"")?:"").split("\n").filter{it.isNotBlank()}
+fun allAliases(ctx:Context):Map<String,String>{val m=mutableMapOf<String,String>();for((pkg,v) in aliasPrefs(ctx).all){(v as? String)?.split("\n")?.forEach{if(it.isNotBlank())m[it.lowercase()]=pkg}};return m}
+data class PhoneApp(val label:String,val pkg:String)
+fun launchableApps(ctx:Context):List<PhoneApp>{return try{
+ val list=ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+ list.map{PhoneApp(it.loadLabel(ctx.packageManager).toString(),it.activityInfo.packageName)}.distinctBy{it.pkg}.filter{it.pkg!=ctx.packageName}.sortedBy{it.label.lowercase()}
+}catch(e:Exception){emptyList()}}
+object CmdState{var lastPkg="";var lastLabel=""}
+fun recordOpen(ctx:Context,pkg:String,label:String){CmdState.lastPkg=pkg;CmdState.lastLabel=label
+ val p=ctx.getSharedPreferences("zenni_cmd",Context.MODE_PRIVATE)
+ val old=(p.getString("history","")?:"").split("\n").filter{it.isNotBlank()&&!it.startsWith(pkg+"|")}
+ p.edit().putString("history",((pkg+"|"+label)+"\n"+old.joinToString("\n")).trim()).apply()}
+fun openPkg(ctx:Context,pkg:String,label:String):String{
+ if(label.equals("camera",true)||pkg.contains("camera")){
+  try{ctx.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));recordOpen(ctx,pkg,label);return "Opening Camera, Administrator."}catch(e:Exception){}}
  val launch=ctx.packageManager.getLaunchIntentForPackage(pkg)
- if(launch==null)return "I found "+name+", Administrator, but Android will not let me open it from here."
- launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
- return try{ctx.startActivity(launch);"Opening "+name.replaceFirstChar{it.uppercase()}+", Administrator."}catch(e:Exception){"I tried to open "+name+", Administrator, but the phone refused."}
+ if(launch==null)return "I found "+label+", Administrator, but Android will not let me open it from here."
+ launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+ return try{ctx.startActivity(launch);recordOpen(ctx,pkg,label);"Opening "+label+", Administrator."}catch(e:Exception){"I tried to open "+label+", Administrator, but the phone refused."}}
+val KnownApps=mapOf("whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","file manager" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","gallery" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","notes" to "","note" to "")
+fun resolveApp(ctx:Context,nameIn:String):PhoneApp?{
+ var name=nameIn.lowercase().trim().removePrefix("my ").removePrefix("the ").removePrefix("phone's ").removePrefix("phones ").removeSuffix(" app").removeSuffix(" application").trim()
+ if(name=="browser"){val apps=launchableApps(ctx);return apps.firstOrNull{it.label.contains("moe",true)}?:apps.firstOrNull{it.label.contains("browser",true)}?:PhoneApp("Chrome","com.android.chrome")}
+ allAliases(ctx)[name]?.let{pkg->val lbl=launchableApps(ctx).firstOrNull{it.pkg==pkg}?.label?:name;return PhoneApp(lbl,pkg)}
+ val aliasHit=allAliases(ctx).entries.filter{name.startsWith(it.key+" ")}.maxByOrNull{it.key.length}
+ if(aliasHit!=null){val lbl=launchableApps(ctx).firstOrNull{it.pkg==aliasHit.value}?.label?:aliasHit.key;return PhoneApp(lbl,aliasHit.value)}
+ if(name=="notes"||name=="note"){val apps=launchableApps(ctx);return apps.firstOrNull{it.label.contains("note",true)}}
+ KnownApps[name]?.takeIf{it.isNotBlank()}?.let{return PhoneApp(name.replaceFirstChar{c->c.uppercase()},it)}
+ KnownApps.entries.filter{it.value.isNotBlank()&&name.startsWith(it.key+" ")}.maxByOrNull{it.key.length}?.let{return PhoneApp(it.key.replaceFirstChar{c->c.uppercase()},it.value)}
+ val apps=launchableApps(ctx)
+ return apps.firstOrNull{it.label.equals(name,true)}
+  ?:apps.filter{name.startsWith(it.label.lowercase()+" ")}.maxByOrNull{it.label.length}
+  ?:apps.firstOrNull{it.label.lowercase().contains(name)&&name.length>2}
+  ?:apps.firstOrNull{name.length>3&&it.label.lowercase().startsWith(name.take(4))}
 }
+fun tryOpenApp(ctx:Context,raw:String):String?{
+ val m=Regex("(?i)^\\s*(please\\s+|hey\\s+|kindly\\s+|could you( please)?\\s+|can you\\s+)?(open|launch|start|go to|switch to|return to|go back to|bring up|bring me|take me to|get|prepare|initiate|navigate to)\\s+(.+?)\\s*[.!?]*$").find(raw.trim())?:return null
+ var name=m.groupValues[3].trim().lowercase()
+ name=name.replace(Regex("(?i)\\s+(for me|please|immediately|now|ready|for use|without.*|but do not.*|and do not.*)$"),"").trim()
+ name=name.removeSuffix(" ready").removeSuffix(" for use").trim()
+ if(name.isBlank()||name=="zenni"||name=="it")return null
+ val app=resolveApp(ctx,name)?:return "I could not find an app called "+name+" on your phone, Administrator. I will not substitute another one. Rename it in Apps, or say its exact name."
+ return openPkg(ctx,app.pkg,app.label)}
+var LastSettingsMsg=""
+fun settingsPage(ctx:Context,low:String):String?{
+ val pages=listOf("battery" to android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS,"storage" to android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,"display" to android.provider.Settings.ACTION_DISPLAY_SETTINGS,"sound" to android.provider.Settings.ACTION_SOUND_SETTINGS,"wi-fi" to android.provider.Settings.ACTION_WIFI_SETTINGS,"wifi" to android.provider.Settings.ACTION_WIFI_SETTINGS,"accessibility" to android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,"notification" to "android.settings.NOTIFICATION_SETTINGS","application" to android.provider.Settings.ACTION_APPLICATION_SETTINGS,"apps settings" to android.provider.Settings.ACTION_APPLICATION_SETTINGS)
+ if(!(low.contains("setting")||low.contains("battery information")||low.contains("storage")||low.contains("wi-fi")||low.contains("wifi")))return null
+ val hit=pages.firstOrNull{low.contains(it.first)}?:return null
+ return try{ctx.startActivity(Intent(hit.second).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));recordOpen(ctx,"com.android.settings","Settings")
+  LastSettingsMsg="Opened "+hit.first+" settings, Administrator. I changed nothing.";LastSettingsMsg}catch(e:Exception){"That settings page refused to open, Administrator."}}
+fun screenReport(ctx:Context):String{
+ val map=ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:""
+ if(map.isBlank())return "My eyes have no screen map yet, Administrator. Turn Zenni eyes on in Accessibility, then ask again."
+ val lines=map.lines().filter{it.isNotBlank()}.take(14)
+ return "What I can see, Administrator:\n"+lines.joinToString("\n")}
+fun evalMath(raw:String):String?{
+ val low=raw.lowercase()
+ if(!(low.contains("calculate")||Regex("\\d+\\s*[×x*+/\\-]").containsMatchIn(low)))return null
+ val nums=Regex("\\d+(\\.\\d+)?").findAll(low).map{it.value.toDouble()}.toList()
+ if(nums.size<2)return null
+ val ops=mutableListOf<String>()
+ Regex("(multiply|divide|add|subtract|plus|minus|×|\\*|/|\\+|-|\\bx\\b)").findAll(low).forEach{ops.add(it.value)}
+ if(ops.isEmpty())return null
+ var result=nums[0];val steps=mutableListOf<String>()
+ for(i in ops.indices){if(i+1>=nums.size)break;val n=nums[i+1];val before=result
+  result=when(ops[i]){"multiply","×","*","x"->result*n;"divide","/"->if(n==0.0)return "Division by zero, Administrator. Even I refuse that one." else result/n;"add","plus","+"->result+n;else->result-n}
+  steps.add(fmtNum(before)+" "+ops[i]+" "+fmtNum(n)+" = "+fmtNum(result))}
+ return "Calculated, Administrator: "+steps.joinToString(", then ")+". Final answer: "+fmtNum(result)+"."}
+fun fmtNum(d:Double):String=if(d==d.toLong().toDouble())d.toLong().toString() else String.format("%.4f",d).trimEnd('0').trimEnd('.')
 fun eyesOn(ctx:Context):Boolean=(android.provider.Settings.Secure.getString(ctx.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?:"").contains(ctx.packageName)
-suspend fun tryCommands(ctx:Context,raw:String):String?{
- val parts=raw.split(Regex("(?i)\\s+(?:and\\s+)?then\\s+")).map{it.trim().trim(',','.')}.filter{it.isNotBlank()}
+suspend fun tryCommands(ctx:Context,rawIn:String):String?{
+ var raw=rawIn.trim()
+ val lowAll=raw.lowercase()
+ if(lowAll=="cancel"||lowAll=="cancel that")return "Cancelled, Administrator. Nothing further will run from that instruction."
+ val natural=listOf(
+  Regex("(?i).*(need to calculate|something to calculate|get the calculator|bring up the calculator|do some mathematics|can't find my calculator|cannot find my calculator).*") to "open calculator",
+  Regex("(?i).*(need to write|write something down|prepare a new note|new note).*") to "open notes",
+  Regex("(?i).*(done browsing|finished with this|take me back to my home|somewhere i can start).*") to "home",
+  Regex("(?i).*(can't find my browser|cannot find my browser|bring it up).*") to "open browser",
+  Regex("(?i).*(check my battery|battery information).*") to "open battery settings",
+  Regex("(?i).*(taking up space|available storage|check.*storage).*") to "open storage settings",
+  Regex("(?i).*(listen to music).*youtube.*") to raw,
+  Regex("(?i)^\\s*(chrome|youtube|whatsapp|calculator|settings)[.!]?\\s+open it[.!]?\\s*$") to "open "+lowAll.substringBefore(".").substringBefore(" ").trim())
+ for((re,repl) in natural)if(re.matches(raw)){raw=repl;break}
+ var parts=raw.split(Regex("(?i)\\s+(?:and\\s+)?then\\s+|\\s*;\\s*|,\\s*(?=(?:and\\s+)?(?:open|launch|search|return|go|switch|inspect|display|create|calculate|divide|multiply|screenshot|exit|delete|clear|leave|wait|navigate|close)\\b)|\\.\\s+(?=(?:open|launch|do not|don't|search|return|inspect|execute)\\b)|\\s+and\\s+(?=(?:open|launch|screenshot|search|return|go back|go home|exit|delete|clear|inspect|display|create a new tab|navigate|close|wait)\\b)|\\s*,?\\s*finally\\s+"))
+  .map{it.trim().trim(',','.',' ')}.filter{it.isNotBlank()}
  if(parts.isEmpty())return null
- val isCmd={p:String->Regex("(?i)^(please\\s+)?(open|launch|start|go to|screenshot|take a screenshot|take screenshot|off data|on data|turn off data|turn on data|data off|data on|clear recents|recents|home|go home|back|go back)\\b").containsMatchIn(p.trim())}
- if(parts.size==1&&!isCmd(parts[0]))return null
- if(parts.size>1&&parts.none{isCmd(it)})return null
+ if(lowAll.contains("only the first instruction")&&parts.size>1)parts=listOf(parts[0])
+ val cmdWords=Regex("(?i)\\b(open|launch|start|switch|return|go back|go home|home|exit|back|screenshot|search|calculate|divide|multiply|clear|delete|recents|data|inspect|report|display|settings|calculator|youtube|chrome|browser|gallery|clock|notes|repeat|previous|recent|cancel|wait|leave|navigate|close|new tab|alarms|which application|active application|current screen)\\b")
+ if(!cmdWords.containsMatchIn(raw)&&parts.none{tryOpenAppProbe(it)})return null
+ if(parts.size==1&&!cmdWords.containsMatchIn(raw)&&resolveApp(ctx,raw.lowercase())==null)return null
  val out=mutableListOf<String>()
  for((idx,p) in parts.withIndex()){
   val low=p.lowercase().trim()
+  try{
   when{
-   low.contains("screenshot")->{if(idx>0)delay(1600)
-    if(!eyesOn(ctx))out.add("I cannot screenshot yet, Administrator. My eyes are off in Accessibility, and Android only lets the eyes press screenshot.")
-    else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","screenshot"));delay(700);out.add("Screenshot pressed, Administrator. It should be in your gallery.")}}
-   low in listOf("off data","turn off data","data off","on data","turn on data","data on")||low.startsWith("off data")||low.startsWith("on data")||low.contains("turn off data")||low.contains("turn on data")->{if(idx>0)delay(900)
-    try{ctx.startActivity(Intent(if(android.os.Build.VERSION.SDK_INT>=29)"android.settings.panel.action.INTERNET_CONNECTIVITY" else android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-     out.add("Android will not let any app flip your mobile data itself, Administrator, not even me. I opened the data panel for you: one tap on the mobile data switch finishes it.")}
-    catch(e:Exception){out.add("Android will not let me flip mobile data myself, Administrator, and the data panel refused to open. Pull down your top bar and tap the data tile.")}}
-   low.contains("clear recents")||low=="recents"->{if(idx>0)delay(900)
-    if(!eyesOn(ctx))out.add("I need my eyes on in Accessibility to clear recents, Administrator.")
-    else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","clear_recents"));delay(1600);out.add("Recents cleared, Administrator, if your phone showed the Clear all button. Some phones hide it until you scroll.")}}
-   low=="home"||low=="go home"->{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","home"));out.add("Home, Administrator.")}
-   low=="back"||low=="go back"->{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","back"));out.add("Back, Administrator.")}
-   else->{val r=tryOpenApp(ctx,p);if(r!=null)out.add(r) else out.add("I did not understand this part: \""+p+"\", Administrator.")}
-  }
-  if(idx<parts.size-1)delay(1800)
+   low.startsWith("do not")||low.startsWith("don't")||low.startsWith("never ")||low.contains("without changing")||low.contains("without modifying")||low.contains("without playing")||low.contains("without installing")||low.contains("without deleting")->
+    out.add("Understood, Administrator. I will not touch that.")
+   low.contains("only the first")||low.contains("ignore the remaining")||low.contains("await further")||low.contains("execute only")->
+    out.add("Only what you said, Administrator. Nothing extra.")
+   evalMath(p)!=null->out.add(evalMath(p)!!)
+   settingsPage(ctx,low)!=null->out.add(LastSettingsMsg)
+   low.contains("which application")||low.contains("active application")||low.contains("inspect the current screen")||low.contains("identify the active")->
+    out.add(screenReport(ctx))
+   low.contains("repeat the last")||low.contains("same application again")||low.contains("mentioned in my previous")||low.contains("most recently used")||low.contains("application i was using before")||low.contains("before this one")||low.contains("immediately before")||low.contains("two most recently")||low.contains("original application")||low.contains("active at the beginning")->
+    {val hist=(ctx.getSharedPreferences("zenni_cmd",Context.MODE_PRIVATE).getString("history","")?:"").lines().filter{it.contains("|")}
+     val wantPrev=low.contains("before")||low.contains("previous")||low.contains("two most")
+     val pick=hist.getOrNull(if(wantPrev)1 else 0)
+     if(pick==null)out.add("I have no earlier app in my memory yet, Administrator.")
+     else out.add(openPkg(ctx,pick.substringBefore("|"),pick.substringAfter("|")))}
+   low.contains("search for")||low.startsWith("search ")->
+    {val q=p.substringAfter("search for",p.substringAfter("search ","")).trim().trim('.')
+     val where=when{low.contains("youtube")||CmdState.lastPkg.contains("youtube")||lowAll.contains("youtube")&&idx>0->"youtube"
+      low.contains("play store")||CmdState.lastPkg=="com.android.vending"->"play"
+      else->"web"}
+     try{when(where){
+       "youtube"->ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.youtube.com/results?search_query="+Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+       "play"->ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://search?q="+Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+       else->ctx.startActivity(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY,q).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+      out.add("Searching for \""+q+"\", Administrator. I opened the results only, I pressed nothing inside.")}
+     catch(e:Exception){try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/search?q="+Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));out.add("Searching for \""+q+"\" in the browser, Administrator.")}catch(e2:Exception){out.add("The search refused to open, Administrator.")}}}
+   low.contains("new tab")->
+    {try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com")).setPackage("com.android.chrome").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));recordOpen(ctx,"com.android.chrome","Chrome");out.add("New tab ready in Chrome, Administrator. Old tabs untouched.")}catch(e:Exception){out.add(openPkg(ctx,"com.android.chrome","Chrome"))}}
+   low.contains("most recently saved picture")||low.contains("newest")&&low.contains("picture")||low.contains("latest picture")||low.contains("recent pictures")->
+    {var done=false
+     try{val cur=ctx.contentResolver.query(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,arrayOf(android.provider.MediaStore.Images.Media._ID),null,null,android.provider.MediaStore.Images.Media.DATE_ADDED+" DESC")
+      if(cur!=null&&cur.moveToFirst()){val id=cur.getLong(0);val uri=android.content.ContentUris.withAppendedId(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,id)
+       ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"image/*").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION));done=true}
+      cur?.close()}catch(e:Exception){}
+     out.add(if(done)"Showing your newest picture, Administrator. I changed nothing." else "I could not reach a recent picture, Administrator. Gallery permission may be off, or none exist.")}
+   low.contains("alarm")->
+    {try{ctx.startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));out.add("Showing your alarms, Administrator. I touched none of them.")}catch(e:Exception){out.add(tryOpenApp(ctx,"open clock")?:"Clock refused, Administrator.")}}
+   low.contains("screenshot")||low.contains("capture screen")||low.contains("snap the screen")->
+    {if(idx>0)delay(1400)
+     if(!eyesOn(ctx))out.add("I cannot screenshot yet, Administrator. My eyes are off in Accessibility.")
+     else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","screenshot"));delay(700);out.add("Screenshot pressed, Administrator. It should be in your gallery.")}}
+   low.contains("data")&&(low.contains("off")||low.contains("on"))&&low.length<30->
+    {try{ctx.startActivity(Intent(if(Build.VERSION.SDK_INT>=29)"android.settings.panel.action.INTERNET_CONNECTIVITY" else android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      out.add("Android will not let any app flip mobile data itself, Administrator. I opened the data panel: one tap finishes it.")}
+     catch(e:Exception){out.add("Android blocks me from flipping data, Administrator, and the panel refused. Pull down the top bar and tap the data tile.")}}
+   (low.contains("recents")&&(low.contains("clear")||low.contains("delete")||low.contains("remove")||low.contains("close all")))||low=="recents"->
+    {if(!eyesOn(ctx))out.add("I need my eyes on in Accessibility to clear recents, Administrator.")
+     else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","clear_recents"));delay(1600);out.add("Recents cleared, Administrator, if your phone showed Clear all.")}}
+   low=="home"||low=="go home"||low=="exit"||low.contains("return home")||low.contains("home screen")||low.contains("close the current application")->
+    {if(eyesOn(ctx))ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","home"))
+     else try{ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}catch(e:Exception){}
+     out.add("Home, Administrator.")}
+   low=="back"||low=="go back"||low.contains("return to the search")||low.contains("previous page")||low.contains("navigate backward")||low.contains("main settings page")->
+    {if(eyesOn(ctx)){ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","back"));delay(600);out.add("Back, Administrator.")}
+     else out.add("I need my eyes on in Accessibility to press Back inside other apps, Administrator.")}
+   low.startsWith("inspect")||low.startsWith("report")||low.contains("list the visible")||low.contains("available options")||low.contains("visible")->
+    {delay(900);out.add(screenReport(ctx))}
+   low.startsWith("wait")||low.contains("leave it")||low.contains("leave the")||low.contains("untouched")->
+    out.add("Waiting, Administrator. Touching nothing.")
+   low.contains("open a relevant result")||low.contains("open one relevant")||low.contains("open one result")->
+    out.add("Hard truth, Administrator: I will not tap a search result blind. My eyes can read the results, tell me which one and I will open it. Nothing was pressed.")
+   low.contains("wi-fi")||low.contains("wifi")->
+    out.add(settingsPage(ctx,"wifi settings")?:"Wi-Fi settings refused, Administrator.")
+   else->{val r=tryOpenApp(ctx,p)
+     if(r!=null)out.add(r)
+     else if(parts.size>1)out.add("I did not understand this part: \""+p+"\", Administrator. The rest still ran.")
+     else return null}
+  }}catch(e:Exception){out.add("That part failed, Administrator: \""+p+"\". I kept the completed parts and stopped pretending otherwise.")}
+  if(idx<parts.size-1)delay(1700)
  }
- return out.joinToString("\n")
-}
+ return out.joinToString("\n")}
+fun tryOpenAppProbe(p:String):Boolean=Regex("(?i)^\\s*(please\\s+)?(open|launch|start|go to|switch to|return to|bring up|take me to)\\b").containsMatchIn(p)
+
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
@@ -1005,7 +1128,7 @@ class MainActivity:ComponentActivity(){
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
  var showAttach by remember{mutableStateOf(false)}; var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var showNotifs by remember{mutableStateOf(false)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
+ var showSettings by remember{mutableStateOf(false)}; var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
  var test1 by remember{mutableStateOf(0)}; var test2 by remember{mutableStateOf(0)}; var test3 by remember{mutableStateOf(0)}; var test4 by remember{mutableStateOf(0)}; var testMsg1 by remember{mutableStateOf("")}; var testMsg2 by remember{mutableStateOf("")}; var testMsg3 by remember{mutableStateOf("")}; var testMsg4 by remember{mutableStateOf("")}
@@ -1227,6 +1350,8 @@ class MainActivity:ComponentActivity(){
     Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("paw",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
      Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showApps=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("apps",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp));Text("Apps",color=fg,fontSize=17.sp)}
     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};notifSel.clear();showNotifs=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Box{LineIcon("bell",accent,Modifier.size(24.dp))
       val unseen=loadNotifs(ctx).count{!it.seen}
@@ -1383,6 +1508,66 @@ class MainActivity:ComponentActivity(){
      Box(Modifier.width(8.dp))
      Box(Modifier.size(44.dp).clip(CircleShape).background(if(input.isBlank()&&pasted.isEmpty())Color(0xFF4A2E8C) else Gold).clickable{send()},contentAlignment=Alignment.Center){
       ArrowIcon(true,if(input.isBlank()&&pasted.isEmpty())(if(dark)muted else Color(0xFF8B76BE)) else Color(0xFF1B0F33))}}
+   }
+  }
+ }
+
+ if(showApps){
+  ModalBottomSheet(onDismissRequest={showApps=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
+   val apps=remember(showApps,aliasTick){launchableApps(ctx)}
+   Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).padding(bottom=24.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("Apps",color=accent,fontSize=26.sp,fontFamily=FontFamily.Serif)
+     Spacer(Modifier.weight(1f));LineIcon("x",fg,Modifier.size(22.dp).clickable{showApps=false})}
+    Spacer(Modifier.height(6.dp))
+    Text("Tap an app to open it. Pencil gives it your own names. Say open cat, and cat opens. The real name always still works.",color=muted,fontSize=13.sp)
+    Spacer(Modifier.height(14.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("search",muted,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))
+     BasicTextField(appSearch,{appSearch=it},Modifier.weight(1f),textStyle=TextStyle(color=Cream,fontSize=16.sp),decorationBox={if(appSearch.isEmpty())Text("Search apps or your names",color=muted);it()})}
+    Spacer(Modifier.height(10.dp))
+    val shownApps=apps.filter{appSearch.isEmpty()||it.label.contains(appSearch,true)||aliasesFor(ctx,it.pkg).any{a->a.contains(appSearch,true)}}
+    LazyColumn(Modifier.heightIn(max=520.dp)){
+     items(shownApps,key={it.pkg}){app->
+      val aliases=aliasesFor(ctx,app.pkg)
+      Column(Modifier.fillMaxWidth().padding(vertical=6.dp)){
+       Row(verticalAlignment=Alignment.CenterVertically){
+        val bmp=remember(app.pkg){try{val d=ctx.packageManager.getApplicationIcon(app.pkg);val b=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);val c=android.graphics.Canvas(b);d.setBounds(0,0,96,96);d.draw(c);b.asImageBitmap()}catch(e:Exception){null}}
+        if(bmp!=null)Image(bmp,null,Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)))
+        else Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF3B2570)),contentAlignment=Alignment.Center){Text(app.label.take(1),color=Cream,fontWeight=FontWeight.Bold)}
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).clickable{showApps=false;openPkg(ctx,app.pkg,app.label)}){
+         Text(app.label,color=fg,fontSize=16.sp,fontWeight=FontWeight.Bold)
+         if(aliases.isNotEmpty())Text("Your names: "+aliases.joinToString(", "),color=accent,fontSize=13.sp)}
+        LineIcon("edit",accent,Modifier.size(22.dp).clickable{renamePkg=if(renamePkg==app.pkg)null else app.pkg;aliasInput=""}.padding(2.dp))}
+       if(renamePkg==app.pkg){
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment=Alignment.CenterVertically){
+         Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF241447)).padding(12.dp)){
+          BasicTextField(aliasInput,{aliasInput=it},Modifier.fillMaxWidth(),textStyle=TextStyle(color=Cream,fontSize=15.sp),decorationBox={if(aliasInput.isEmpty())Text("New name, e.g. cat",color=muted);it()})}
+         Spacer(Modifier.width(10.dp))
+         Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Gold).clickable{
+          val nm=aliasInput.trim().lowercase()
+          if(nm.isNotBlank()){
+           val taken=allAliases(ctx)[nm]
+           if(taken!=null&&taken!=app.pkg)Toast.makeText(ctx,"That name already opens another app",Toast.LENGTH_LONG).show()
+           else{val cur=aliasesFor(ctx,app.pkg).toMutableList();if(!cur.contains(nm))cur.add(nm)
+            aliasPrefs(ctx).edit().putString(app.pkg,cur.joinToString("\n")).apply();aliasInput="";aliasTick++
+            Toast.makeText(ctx,"Say: open "+nm,Toast.LENGTH_SHORT).show()}}
+         }.padding(horizontal=16.dp,vertical=12.dp)){Text("Add",color=Color(0xFF2A1A05),fontWeight=FontWeight.Bold)}}
+        if(aliases.isNotEmpty()){
+         Spacer(Modifier.height(8.dp))
+         Row(Modifier.horizontalScroll(rememberScrollState())){
+          for(a in aliases){
+           Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF3B2570)).clickable{
+            val cur=aliasesFor(ctx,app.pkg).filter{it!=a};aliasPrefs(ctx).edit().putString(app.pkg,cur.joinToString("\n")).apply();aliasTick++
+           }.padding(horizontal=12.dp,vertical=8.dp)){Text(a+"  x",color=Cream,fontSize=13.sp)}
+           Spacer(Modifier.width(8.dp))}}}
+        Text("Tap a name above to remove it.",color=muted,fontSize=12.sp)
+       }
+      }
+     }
+    }
    }
   }
  }
