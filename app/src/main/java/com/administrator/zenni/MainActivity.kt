@@ -624,6 +624,60 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
   LineIcon(kind,color,Modifier.size(22.dp))}
 }
 
+
+fun makeZenniPdf(ctx:Context,title:String,body:String):Pair<String,String>?{
+ try{
+  val clean=body.replace("**","").replace("#","").trim()
+  val doc=android.graphics.pdf.PdfDocument()
+  val W=595;val H=842;val M=48f;val maxW=W-M*2
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+  data class Ln(val text:String,val size:Float,val bold:Boolean,val gap:Float)
+  fun wrap(text:String,size:Float,bold:Boolean):List<String>{
+   paint.textSize=size;paint.typeface=if(bold)android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+   val out=mutableListOf<String>();var rest=text.trim()
+   while(rest.isNotEmpty()){var n=paint.breakText(rest,true,maxW,null);if(n<=0)n=1
+    if(n<rest.length){val cut=rest.lastIndexOf(' ',n);if(cut>10)n=cut}
+    out.add(rest.substring(0,n).trim());rest=rest.substring(n).trim()}
+   return out.ifEmpty{listOf("")}}
+  val lines=mutableListOf<Ln>()
+  wrap(title.uppercase(),22f,true).forEach{lines.add(Ln(it,22f,true,6f))}
+  lines.add(Ln(java.text.SimpleDateFormat("d MMMM yyyy",Locale.US).format(java.util.Date()),11f,false,18f))
+  for(raw in clean.lines()){val l=raw.trim();if(l.isEmpty()){lines.add(Ln("",11f,false,8f));continue}
+   val letters=l.filter{it.isLetter()};val heading=letters.length>3&&letters.all{it.isUpperCase()}
+   if(heading)wrap(l,14f,true).forEach{lines.add(Ln(it,14f,true,8f))}
+   else wrap(l,11.5f,false).forEach{lines.add(Ln(it,11.5f,false,5f))}}
+  // paginate first to know headline pages
+  val pages=mutableListOf<MutableList<Ln>>();var page=mutableListOf<Ln>();var y=64f
+  val headlinePage=mutableListOf<Pair<String,Int>>()
+  for(ln in lines){val h=ln.size+ln.gap;if(y+h>H-56&&page.isNotEmpty()){pages.add(page);page=mutableListOf();y=64f}
+   if(ln.size==14f&&ln.bold)headlinePage.add(ln.text to pages.size+1)
+   page.add(ln);y+=h}
+  if(page.isNotEmpty())pages.add(page)
+  val useContents=pages.size>=4&&headlinePage.size>=3
+  var pageNo=0
+  fun drawPage(content:List<Ln>){pageNo++;val info=android.graphics.pdf.PdfDocument.PageInfo.Builder(W,H,pageNo).create();val pg=doc.startPage(info);val c=pg.canvas
+   c.drawColor(android.graphics.Color.WHITE);var yy=64f
+   for(ln in content){paint.textSize=ln.size;paint.typeface=if(ln.bold)android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    paint.color=if(ln.size>=14f)android.graphics.Color.rgb(74,36,140) else android.graphics.Color.rgb(30,30,30)
+    if(ln.text.isNotEmpty())c.drawText(ln.text,M,yy,paint);yy+=ln.size+ln.gap}
+   paint.textSize=9f;paint.typeface=android.graphics.Typeface.DEFAULT;paint.color=android.graphics.Color.GRAY
+   val foot="Zenni  -  page "+pageNo;c.drawText(foot,(W-paint.measureText(foot))/2f,H-28f,paint);doc.finishPage(pg)}
+  if(useContents){val toc=mutableListOf<Ln>();toc.add(Ln("CONTENTS",18f,true,16f))
+   for((h,p) in headlinePage)wrap(h+"  ....  "+(p+1),11.5f,false).forEach{toc.add(Ln(it,11.5f,false,7f))}
+   drawPage(toc)}
+  for(p in pages)drawPage(p)
+  val name=title.replace(Regex("[^A-Za-z0-9 ]"),"").trim().replace(Regex("\\s+"),"-").take(50).ifBlank{"Zenni-document"}+".pdf"
+  var uriStr=""
+  if(Build.VERSION.SDK_INT>=29){
+   val values=android.content.ContentValues().apply{put(android.provider.MediaStore.Downloads.DISPLAY_NAME,name);put(android.provider.MediaStore.Downloads.MIME_TYPE,"application/pdf");put(android.provider.MediaStore.Downloads.RELATIVE_PATH,"Download/Zenni")}
+   val uri=ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:return null
+   ctx.contentResolver.openOutputStream(uri)?.use{doc.writeTo(it)}?:return null;uriStr=uri.toString()
+  }else{
+   val dir=java.io.File(ctx.getExternalFilesDir(null),"Zenni");dir.mkdirs();val f=java.io.File(dir,name)
+   java.io.FileOutputStream(f).use{doc.writeTo(it)};uriStr=android.net.Uri.fromFile(f).toString()}
+  doc.close();return name+" ("+pageNo+(if(pageNo==1)" page" else " pages")+")" to uriStr
+ }catch(e:Exception){return null}}
+
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
@@ -775,16 +829,17 @@ class MainActivity:ComponentActivity(){
     val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val conceptAsk=Regex("^(define|explain|discuss|describe|list|outline|compare|differentiate)\\b").containsMatchIn(t.lowercase().trim())&&t.trim().split(Regex("\\s+")).size>=3
-     val needsDeep=(conceptAsk||read.chosen!="dictionary")&&(deepSearch||conceptAsk||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
+     val pdfAsk=t.lowercase().contains("pdf")&&listOf("make","create","turn","pdf this","pdf that","as pdf","into pdf","to pdf").any{t.lowercase().contains(it)}
+     val needsDeep=pdfAsk||(conceptAsk||read.chosen!="dictionary")&&(deepSearch||conceptAsk||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
     val steps=mutableListOf<String>()
     steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
     steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
     val lowT=t.lowercase()
-    val isCreate=listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
+    val isCreate=pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)}
     val isFact=deepSearch||listOf("who","when","where","latest","newest","news","price","today","born","search","look up").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
-    val recalled=if(confirm==null&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
+    val recalled=if(confirm==null&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
@@ -800,7 +855,7 @@ class MainActivity:ComponentActivity(){
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
     if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
     if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")steps.add("Reading your image|Read the text and positions on your phone. The image itself was not sent and will not be saved; only this map and your words go to the key.")
-    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
+    val brain=if((needsDeep||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web,deepSearch||pdfAsk||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
     steps.addAll(BrainLog.steps)
     if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
@@ -809,8 +864,15 @@ class MainActivity:ComponentActivity(){
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
-    if(brain!=null&&confirm==null&&recalled==null&&!r.startsWith("All 3 keys"))saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")
-    if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(r,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else r)};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+    var finalR=r
+    if(pdfAsk&&brain!=null){val docTitle=cleanR.lines().firstOrNull{it.isNotBlank()}?.replace("*","")?.trim()?.take(70)?:"Zenni document"
+     val docBody=cleanR.lines().drop(1).joinToString("\n").trim().ifBlank{cleanR}
+     val made=makeZenniPdf(ctx,docTitle,docBody)
+     if(made!=null){steps.add("Making the PDF|Arranged it clean on your phone: shouting headlines, page numbers"+(if(docBody.length>6000)", contents page because it is long" else ", no contents page because it is short")+". Saved in Downloads/Zenni. I did NOT save its contents to my memory, I only remember in this chat that I made it.")
+      finalR="Done, Administrator. Your PDF is ready: "+made.first+".\n\nTap Open PDF below to read it, or Share to send it. It is saved in Downloads, in the Zenni folder. I have not saved what is inside it to my memory.\nPDFURI::"+made.second}
+     else{steps.add("Making the PDF|The PDF failed to write on the phone, so I gave you the arranged document in chat instead.");finalR="Administrator, the PDF file failed to write, so here is the arranged document instead:\n\n"+cleanR}}
+    if(brain!=null&&confirm==null&&recalled==null&&!pdfAsk&&!r.startsWith("All 3 keys")){saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")}
+    if(gen==(replyGen[genChat]?:0)){chat.msgs.add(Msg(finalR,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else finalR.substringBefore("\nPDFURI::"))};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  sendRef.value={send(it)}
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
@@ -927,7 +989,7 @@ class MainActivity:ComponentActivity(){
           for((t,d) in steps){Text("\u2022  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
            Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
-         Text(richText(m.text),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
+         Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
          Spacer(Modifier.height(6.dp))
          Row(verticalAlignment=Alignment.CenterVertically){
           LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
@@ -937,6 +999,9 @@ class MainActivity:ComponentActivity(){
           Spacer(Modifier.width(14.dp))
           LineIcon("speaker",if(speakingIdx==idx)Gold else accent,Modifier.size(18.dp).clickable{if(speakingIdx==idx){ZenniVoice.stop();speakingIdx=null}else{speakingIdx=idx;ZenniVoice.speak(m.text)}}.padding(2.dp))
           Text(if(speakingIdx==idx)" Stop" else " Speak",color=if(speakingIdx==idx)Gold else accent,fontSize=13.sp,modifier=Modifier.clickable{if(speakingIdx==idx){ZenniVoice.stop();speakingIdx=null}else{speakingIdx=idx;ZenniVoice.speak(m.text)}}.padding(4.dp))
+          if(m.text.contains("PDFURI::")){val pdfUri=m.text.substringAfter("PDFURI::").trim()
+           Text("  Open PDF",color=Gold,fontSize=13.sp,fontWeight=FontWeight.Bold,modifier=Modifier.clickable{try{ctx.startActivity(Intent(Intent.ACTION_VIEW).apply{setDataAndType(Uri.parse(pdfUri),"application/pdf");addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)})}catch(e:Exception){Toast.makeText(ctx,"No PDF reader found",Toast.LENGTH_SHORT).show()}}.padding(4.dp))
+           Text("  Share",color=Gold,fontSize=13.sp,fontWeight=FontWeight.Bold,modifier=Modifier.clickable{try{ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="application/pdf";putExtra(Intent.EXTRA_STREAM,Uri.parse(pdfUri));addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Share PDF"))}catch(e:Exception){}}.padding(4.dp))}
           Text(if(m.deep)"   D E E P" else "   L O C A L",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp))}
         }
        }
