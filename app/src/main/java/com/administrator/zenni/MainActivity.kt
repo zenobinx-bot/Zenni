@@ -277,7 +277,7 @@ fun loadKnowledge(ctx:Context):String{return try{val raw=ctx.getSharedPreference
 fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.trim()=="null"||a.lowercase().contains("missing from the provided material")||a.lowercase().contains("no answer can be given"))return;try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
- val entry="Q: [chat:"+chatId+"] "+q.take(200)+" A: "+a.replace(Regex("\s+")," ").take(6000)
+ val entry="Q: [chat:"+chatId+"] "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(6000)
  val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(40)
  p.edit().putString("items",items.joinToString("\n")).apply()
  // Split into parts: each numbered/lettered section and each bullet point stored separately
@@ -285,8 +285,8 @@ fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.
  val arr=try{org.json.JSONArray(partsPrefs.getString("parts","[]"))}catch(e:Exception){org.json.JSONArray()}
  val clean=a.replace("**","")
  val lines=clean.lines().map{it.trim()}.filter{it.isNotEmpty()}
- val headRx=Regex("^(\d+)\s*[.)]?\s*\(?([a-zA-Z])\)\s*[.)]?\s*(.*)$")
- val numRx=Regex("^(\d+)\s*[.)]\s+(.{3,80})$")
+ val headRx=Regex("^(\\d+)\\s*[.)]?\\s*\\(?([a-zA-Z])\\)\\s*[.)]?\\s*(.*)$")
+ val numRx=Regex("^(\\d+)\\s*[.)]\\s+(.{3,80})$")
  var topic=q.take(120); var curPart=""; var curTitle=""; val curBody=StringBuilder()
  fun flush(){if(curTitle.isNotBlank()&&curBody.isNotBlank()){
    val o=org.json.JSONObject();o.put("topic",topic);o.put("chat",chatId);o.put("part",curPart);o.put("title",curTitle.take(160));o.put("body",curBody.toString().trim().take(3000))
@@ -354,7 +354,7 @@ suspend fun webSearch(q:String):String{return withContext(Dispatchers.IO){
 fun recallKnowledge(ctx:Context,q:String):String?{
  val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","birthday","age","debut","song","first","answer","number","question","questions","define","term","explain","list","discuss","describe","part","give","show","again","that","this","from","with","for","and","are","was","were")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
- val partRef=Regex("(\d+)\s*\(?([a-z])\)?\b").find(q.lowercase())?.let{it.groupValues[1]+it.groupValues[2]}
+ val partRef=Regex("(\\d+)\\s*\\(?([a-z])\\)?\\b").find(q.lowercase())?.let{it.groupValues[1]+it.groupValues[2]}
  // Search separated parts first
  try{val arr=org.json.JSONArray(ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE).getString("parts","[]"))
   var best:org.json.JSONObject?=null;var bestScore=0
