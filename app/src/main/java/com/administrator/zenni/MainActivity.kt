@@ -148,7 +148,7 @@ fun saveState(ctx:Context,chats:List<Chat>,currentId:Int,nextId:Int,dark:Boolean
  try{
   val arr=org.json.JSONArray()
   for(c in chats.filter{it.msgs.isNotEmpty()}){val o=org.json.JSONObject();o.put("id",c.id);o.put("title",c.title);o.put("line",c.line);o.put("createdAt",c.createdAt);o.put("pinned",c.pinned);o.put("archived",c.archived)
-   val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);mo.put("steps",m.steps);ms.put(mo)}
+   val ms=org.json.JSONArray();for(m in c.msgs){val mo=org.json.JSONObject();mo.put("text",m.text);mo.put("user",m.user);mo.put("pastedWords",m.pastedWords);mo.put("deep",m.deep);mo.put("steps",m.steps);mo.put("webImages",m.webImages);ms.put(mo)}
    o.put("msgs",ms);arr.put(o)}
   val root=org.json.JSONObject();root.put("chats",arr);root.put("currentId",currentId);root.put("nextId",nextId);root.put("dark",dark);root.put("textSize",textSize.toDouble());root.put("groqKey",groqKey);root.put("openRouterKey",openRouterKey);root.put("cloudflareToken",cloudflareToken);root.put("cloudflareAccount",cloudflareAccount);root.put("lineSeed",lineSeed)
   ctx.getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putString("state_v1",root.toString()).apply()
@@ -164,7 +164,7 @@ fun loadState(ctx:Context):SavedState?{
    val c=Chat(o.optInt("id",i+1),o.optString("title","New chat"),o.optInt("line",0),o.optLong("createdAt",System.currentTimeMillis()))
    c.pinned=o.optBoolean("pinned",false);c.archived=o.optBoolean("archived",false)
    val ms=o.optJSONArray("msgs");if(ms!=null)for(j in 0 until ms.length()){val mo=ms.optJSONObject(j)?:continue
-    c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false),mo.optString("steps","")))}
+    c.msgs.add(Msg(mo.optString("text",""),mo.optBoolean("user",false),mo.optInt("pastedWords",0),mo.optBoolean("deep",false),mo.optString("steps",""),webImages=mo.optString("webImages","")))}
    list.add(c)}
   if(list.isEmpty())return null
   return SavedState(list,root.optInt("currentId",list[0].id),root.optInt("nextId",(list.maxOf{it.id}+1)),root.optBoolean("dark",true),root.optDouble("textSize",16.0).toFloat(),root.optString("groqKey",""),root.optString("openRouterKey",""),root.optString("cloudflareToken",""),root.optString("cloudflareAccount",""),root.optInt("lineSeed",0))
@@ -384,12 +384,81 @@ fun fetchUrl(u:String):String{return try{val c=URL(u).openConnection() as HttpUR
  c.connectTimeout=12000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0 (Android) Zenni/1.0")
  if(c.responseCode in 200..299)c.inputStream.bufferedReader().readText() else ""}catch(e:Exception){""}}
 data class OwnResult(val title:String,val url:String,val snip:String,val source:String,val score:Int)
+
+fun cleanSearchQuery(tIn:String):String{
+ var t=fixTypos(tIn).trim()
+ val strips=listOf("show me a picture of","show me pictures of","show me an image of","show me images of","show me a photo of","show me photos of","show me","picture of","pictures of","image of","images of","photo of","photos of","search for","look up","find me","give me","tell me about","who is","what is","recipe for","how to make")
+ var changed=true
+ while(changed){changed=false;val low=t.lowercase()
+  for(p in strips){if(low.startsWith(p+" ")){t=t.substring(p.length).trim();changed=true;break}}}
+ return t.trim(' ','.','?','!').ifBlank{tIn.trim()}}
+fun wholeWord(hay:String,w:String):Boolean=Regex("(?i)(?<![a-z0-9])"+Regex.escape(w)+"(?![a-z0-9])").containsMatchIn(hay)
+suspend fun ddgImages(q:String):List<String>{return withContext(Dispatchers.IO){
+ try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
+  val page=fetchUrl("https://duckduckgo.com/?q="+enc+"&iax=images&ia=images")
+  val vqd=Regex("vqd=['\"]([^'\"]+)['\"]").find(page)?.groupValues?.get(1)
+   ?:Regex("vqd=([0-9-]+)").find(page)?.groupValues?.get(1)?:return@withContext emptyList()
+  val json=fetchUrl("https://duckduckgo.com/i.js?l=us-en&o=json&q="+enc+"&vqd="+vqd+"&f=,,,&p=1&s=0")
+  val arr=org.json.JSONObject(json).optJSONArray("results")?:return@withContext emptyList()
+  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2}
+  val scored=mutableListOf<Pair<Int,String>>()
+  for(i in 0 until minOf(30,arr.length())){val o=arr.optJSONObject(i)?:continue
+   val title=o.optString("title");val thumb=o.optString("thumbnail");val img=o.optString("image")
+   val url=if(thumb.startsWith("http"))thumb else img
+   if(!url.startsWith("http"))continue
+   var sc=0;for(w in words)if(wholeWord(title,w))sc+=3
+   if(words.isNotEmpty()&&words.all{wholeWord(title,it)})sc+=5
+   if(sc>0)scored.add(sc to url)}
+  scored.sortedByDescending{it.first}.map{it.second}.distinct().take(3)
+ }catch(e:Exception){emptyList()}}}
+suspend fun openverseImages(q:String):List<String>{return withContext(Dispatchers.IO){
+ try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
+  val json=fetchUrl("https://api.openverse.org/v1/images/?q="+enc+"&page_size=10&mature=false&filter_dead=false")
+  val arr=org.json.JSONObject(json).optJSONArray("results")?:return@withContext emptyList()
+  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2}
+  val out=mutableListOf<String>()
+  for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   val title=o.optString("title");if(words.isNotEmpty()&&words.none{wholeWord(title,it)})continue
+   val u=o.optString("thumbnail").ifBlank{o.optString("url")}
+   if(u.startsWith("http"))out.add(u);if(out.size>=3)break}
+  out}catch(e:Exception){emptyList()}}}
+suspend fun fetchPictures(qIn:String,tavilyKey:String,incognito:Boolean):List<String>{
+ val q=cleanSearchQuery(qIn)
+ if(!incognito){val tv=tavilyImages(q,tavilyKey);if(tv.isNotEmpty())return tv}
+ val ddg=ddgImages(q);if(ddg.size>=3)return ddg
+ val ov=openverseImages(q)
+ return (ddg+ov).distinct().take(3)}
+fun cleanupTempPics(ctx:Context){
+ try{val root=java.io.File(ctx.cacheDir,"zenni_pics");if(!root.exists())return
+  val cutoff=System.currentTimeMillis()-24L*60*60*1000
+  root.walkBottomUp().forEach{f->if(f.isFile&&f.lastModified()<cutoff)f.delete()
+   else if(f.isDirectory&&f!=root&&(f.list()?.isEmpty()==true))f.delete()}}
+ catch(e:Exception){}}
+suspend fun cachePictures(ctx:Context,chatId:Int,urls:List<String>):List<String>{return withContext(Dispatchers.IO){
+ cleanupTempPics(ctx)
+ val dir=java.io.File(ctx.cacheDir,"zenni_pics/chat_"+chatId);dir.mkdirs()
+ val expiry=System.currentTimeMillis()+24L*60*60*1000
+ val out=mutableListOf<String>()
+ for((i,u) in urls.withIndex()){
+  try{val c=URL(u).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000
+   c.setRequestProperty("User-Agent","Mozilla/5.0")
+   val bytes=c.inputStream.use{it.readBytes()};if(bytes.size>2500000)continue
+   val bmp=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:continue
+   if(bmp.width<80||bmp.height<80)continue
+   val scale=minOf(1f,900f/maxOf(bmp.width,bmp.height))
+   val small=if(scale<1f)android.graphics.Bitmap.createScaledBitmap(bmp,(bmp.width*scale).toInt(),(bmp.height*scale).toInt(),true) else bmp
+   val f=java.io.File(dir,"pic_"+System.currentTimeMillis()+"_"+i+".jpg")
+   java.io.FileOutputStream(f).use{small.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it)}
+   out.add(f.absolutePath+"|"+expiry)
+  }catch(e:Exception){}}
+ out}}
+
 suspend fun ownSearch(qIn:String):Pair<String,List<String>>{return withContext(Dispatchers.IO){
- val q=fixTypos(qIn);val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in setOf("who","what","the","is","are","how","when","where","why","best","show","give","tell","about","recipe","recipes")}
+ val q=cleanSearchQuery(qIn);val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in setOf("who","what","the","is","are","how","when","where","why","best","show","give","tell","about","recipe","recipes")}
  val results=mutableListOf<OwnResult>();val tried=mutableListOf<String>();val images=mutableListOf<String>()
- fun score(title:String,snip:String,bonus:Int):Int{var sc=bonus;val tl=title.lowercase();val sl=snip.lowercase()
-  for(w in words){if(tl.contains(w))sc+=3;if(sl.contains(w))sc+=1}
-  if(words.isNotEmpty()&&words.all{tl.contains(it)})sc+=5;return sc}
+ fun score(title:String,snip:String,bonus:Int):Int{var sc=bonus
+  for(w in words){if(wholeWord(title,w))sc+=3;if(wholeWord(snip,w))sc+=1}
+  if(words.isNotEmpty()&&words.all{wholeWord(title,it)})sc+=5;return sc}
  try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
   val ddg=fetchUrl("https://html.duckduckgo.com/html/?q="+enc)
   val links=Regex("result__a\" href=\"([^\"]+)\"[^>]*>(.*?)</a>").findAll(ddg).toList()
@@ -428,7 +497,9 @@ suspend fun ownSearch(qIn:String):Pair<String,List<String>>{return withContext(D
   ranked.forEachIndexed{i,r->out.append(i+1).append(". [score ").append(r.score).append("] ").append(r.title).append("\n")
    if(r.snip.isNotBlank())out.append(r.snip.take(300)).append("\n")
    out.append(r.source).append(" | ").append(r.url).append("\n\n")}}
- out.toString() to images.distinct().take(3)}}
+ val doorImgs=fetchPictures(q,"",true)
+ out.append("\nPictures: ").append(doorImgs.size).append(" found through DuckDuckGo Images / Openverse, titles checked whole-word.\n")
+ out.toString() to (doorImgs+images).distinct().take(3)}}
 suspend fun tavilyImages(q:String,key:String):List<String>{return withContext(Dispatchers.IO){
  if(key.isBlank())return@withContext emptyList()
  try{val body=org.json.JSONObject().put("query",q.take(300)).put("max_results",3).put("include_images",true)
@@ -1139,9 +1210,11 @@ val TypoLib:Map<String,String> by lazy{
   for(i in w.indices){val d=w.substring(0,i)+w[i]+w.substring(i);if(d !in baseSet)m.putIfAbsent(d,w)}
  }
  m}
+val ProtectedWords=setOf("rice","price","form","from","read","live","cat","dog","guild","guide","angel","angle","quiet","quite","later","latter","desert","dessert","breath","breathe","cloth","clothes","advice","advise","device","devise","loose","lose","choose","chose","whose","who","their","there","they","your","you","its","it","than","then","were","where","wear","here","hear","know","now","write","right","week","weak","hour","our","flower","flour","piece","peace","plain","plane","rain","reign","sole","soul","tail","tale","wait","weight","wood","would","meet","meat","see","sea","son","sun","road","rode","cell","sell","cent","sent","fair","fare","hair","hare","heal","heel","male","mail","night","knight","pair","pear","sail","sale","stair","stare","stationary","stationery","principal","principle","capital","capitol","council","counsel"," compliment","complement","affect","effect","accept","except","access","excess","allusion","illusion","altogether","all","together","already","all","ready","anyway","any","way","everyday","every","day","maybe","may","be","sometime","some","time","whatever","what","ever","whenever","wherever","whoever","however","moreover","nevertheless","otherwise","therefore","meanwhile","beside","besides","among","between","through","though","thought","tough","enough","rough","cough","bought","brought","caught","taught","daughter","laughter","slaughter","manslaughter","food","good","mood","blood","flood","door","floor","poor","book","look","cook","took","school","tool","cool","pool","fool","rule","true","blue","clue","glue","queue","cute","mute","flute","brute","route","root","boot","shoot","fruit","suit","build","built","guild","guilt","quit","quite","quiet","quick","queen","quest","question","answer","picture","image","photo","show","search","latest","android","version","recipe","jollof","egusi","soup","stew","yam","beans","plantain","chicken","beef","fish","egg","bread","cake","water","phone","laptop","cat","kitten","paw","collar")
 fun fixTypos(text:String):String{
  return text.split(Regex("(?<=\\s)|(?=\\s)")).joinToString(""){w->
   val core=w.trim().trim('.',',','!','?').lowercase()
+   if(core in ProtectedWords||core in TypoBase)return@joinToString w
   val fixed=TypoLib[core]
   if(fixed==null||core.length<3)w else w.replace(Regex("(?i)"+Regex.escape(core)),fixed)}}
 fun normalizeCommand(text:String):String{
@@ -1338,6 +1411,7 @@ class MainActivity:ComponentActivity(){
    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)}
   try{listening=true;recognizer.startListening(intent)}catch(e:Exception){listening=false;Toast.makeText(ctx,"Mic could not start",Toast.LENGTH_SHORT).show()}
  }
+ LaunchedEffect(Unit){withContext(Dispatchers.IO){cleanupTempPics(ctxInit)}}
  LaunchedEffect(Unit){snapshotFlow{
    val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(groqKey).append(openRouterKey).append(cloudflareToken).append(cloudflareAccount).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
    for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
@@ -1473,8 +1547,9 @@ class MainActivity:ComponentActivity(){
      else{steps.add("Making the PDF|The PDF failed to write on the phone, so I gave you the arranged document in chat instead.");finalR="Administrator, the PDF file failed to write, so here is the arranged document instead:\n\n"+cleanR}}
     if(!incognito&&brain!=null&&confirm==null&&recalled==null&&!pdfAsk&&!r.startsWith("All 3 keys")){saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")}
     if(gen==(replyGen[genChat]?:0)){val wantImg=listOf("recipe","who is","recommend","show me","picture","image","photo","best ").any{lowT.contains(it)}
-     val webImgs=if(wantImg){if(incognito)own.second else tavilyImages(t,tavilyKey).ifEmpty{ownSearch(t).second}} else emptyList()
-     if(wantImg)steps.add("Fetching images online|I fetched "+webImgs.size+" picture(s) from the web to show you. Broken ones are skipped silently.")
+     val picUrls=if(wantImg)fetchPictures(t,tavilyKey,incognito) else emptyList()
+     val webImgs=if(picUrls.isEmpty())emptyList() else if(incognito)picUrls else cachePictures(ctx,genChat,picUrls)
+     if(wantImg)steps.add("Hunting pictures|Browsed like a human, only faster: searched \""+cleanSearchQuery(t)+"\", checked each picture title whole-word, kept "+webImgs.size+". "+if(incognito)"Incognito: not saved anywhere." else "Saved only for this chat, auto-deleted after 24 hours.")
      chat.msgs.add(Msg(finalR,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n"),webImages=webImgs.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else finalR.substringBefore("\nPDFURI::"))};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  sendRef.value={send(it)}
@@ -1621,7 +1696,11 @@ class MainActivity:ComponentActivity(){
            Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
          if(m.webImages.isNotBlank()){Column{for(u in m.webImages.lines().filter{it.isNotBlank()}.take(3)){
-           val bmp by produceState<android.graphics.Bitmap?>(null,u){value=withContext(Dispatchers.IO){try{val c=URL(u).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000;c.setRequestProperty("User-Agent","Mozilla/5.0");BitmapFactory.decodeStream(c.inputStream)}catch(e:Exception){null}}}
+           val bmp by produceState<android.graphics.Bitmap?>(null,u){value=withContext(Dispatchers.IO){try{
+             val path=u.substringBefore("|");val exp=u.substringAfter("|","0").toLongOrNull()?:0L
+             if(exp in 1..System.currentTimeMillis())null
+             else if(path.startsWith("http")){val c=URL(path).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000;c.setRequestProperty("User-Agent","Mozilla/5.0");BitmapFactory.decodeStream(c.inputStream)}
+             else BitmapFactory.decodeFile(path)}catch(e:Exception){null}}}
            if(bmp!=null)Image(bmp!!.asImageBitmap(),contentDescription="Online image",modifier=Modifier.fillMaxWidth().heightIn(max=260.dp).clip(RoundedCornerShape(16.dp)).padding(vertical=4.dp),contentScale=ContentScale.Crop)}}}
           Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
          Spacer(Modifier.height(6.dp))
