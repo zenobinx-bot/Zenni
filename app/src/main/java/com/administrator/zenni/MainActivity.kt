@@ -631,6 +631,7 @@ fun reply(msg:String,count:Int,pastedWords:Int=0):String{
    else drawCircle(color,w*r,Offset(w*cx,h*cy),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))}
   when(kind){
    "forgetcat"->{line(.22f,.38f,.20f,.16f);line(.20f,.16f,.40f,.28f);line(.60f,.28f,.80f,.16f);line(.80f,.16f,.78f,.38f);line(.78f,.38f,.84f,.58f);line(.84f,.58f,.70f,.78f);line(.70f,.78f,.42f,.84f);line(.42f,.84f,.24f,.74f);line(.24f,.74f,.16f,.56f);line(.16f,.56f,.22f,.38f);line(.40f,.28f,.60f,.28f);line(.62f,.62f,.90f,.90f);line(.90f,.62f,.62f,.90f)}
+   "image"->{line(.14f,.18f,.86f,.18f);line(.86f,.18f,.86f,.82f);line(.86f,.82f,.14f,.82f);line(.14f,.82f,.14f,.18f);circ(.34f,.36f,.08f,true);line(.16f,.78f,.42f,.52f);line(.42f,.52f,.58f,.68f);line(.58f,.68f,.70f,.56f);line(.70f,.56f,.84f,.78f)}
    "menu"->{line(.18f,.30f,.82f,.30f);line(.18f,.50f,.82f,.50f);line(.18f,.70f,.82f,.70f)}
    "edit"->{line(.14f,.36f,.14f,.86f);line(.14f,.86f,.64f,.86f);line(.64f,.86f,.64f,.52f);line(.14f,.36f,.40f,.36f);line(.58f,.10f,.90f,.42f);line(.90f,.42f,.50f,.82f);line(.50f,.82f,.34f,.86f);line(.34f,.86f,.38f,.70f);line(.38f,.70f,.58f,.10f);line(.38f,.70f,.50f,.82f)}
    "sun"->{circ(.5f,.5f,.20f,true);for(a in 0..7){val r=a*PI/4;line(.5f+.30f*cos(r).toFloat(),.5f+.30f*sin(r).toFloat(),.5f+.42f*cos(r).toFloat(),.5f+.42f*sin(r).toFloat())}}
@@ -744,7 +745,7 @@ class MainActivity:ComponentActivity(){
    if(empty!=null)currentId=empty.id else{lineSeed=(lineSeed+1)%Lines.size;val c=Chat(nextId++,"New chat",lineSeed);chats.add(0,c);currentId=c.id}}}
  var input by remember{mutableStateOf("")}; var pasted by remember{mutableStateOf("")}
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
- var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
+ var showAttach by remember{mutableStateOf(false)}; var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
  var showSettings by remember{mutableStateOf(false)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
@@ -1010,14 +1011,14 @@ class MainActivity:ComponentActivity(){
      LazyColumn(state=listState,modifier=Modifier.fillMaxSize().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(vertical=14.dp)){
       itemsIndexed(chat.msgs){idx,m->
        if(m.user){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.pastedWords>0)Arrangement.Start else Arrangement.End){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
          Box{
           Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFFD9A441) else Color(0xFFC98F2D)).border(1.dp,Color(0xFFF0C978),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
            .padding(horizontal=16.dp,vertical=12.dp)){
-           if(m.pastedWords>0)Column(Modifier.width(150.dp),horizontalAlignment=Alignment.CenterHorizontally){
-             LineIcon("doc",GoldLight,Modifier.size(34.dp));Spacer(Modifier.height(10.dp))
-             Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=Muted,fontSize=12.sp)}
+           if(m.pastedWords>0)Row(verticalAlignment=Alignment.CenterVertically){
+             LineIcon("doc",GoldLight,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
+             Column{Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=Muted,fontSize=12.sp)}}
             else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
@@ -1096,8 +1097,16 @@ class MainActivity:ComponentActivity(){
       Text(if(readingImage)"Reading on your phone..." else if(attachedPdfText.isNotBlank())"PDF ready: "+attachedPdfName+". Not saved unless you say save this." else if(attachedMap=="NO_TEXT_FOUND")"No text found in image" else "Image ready. Text read on phone, image will not be saved.",color=Cream,fontSize=13.sp,modifier=Modifier.weight(1f))
       LineIcon("x",Cream,Modifier.size(18.dp).clickable{attachedUri=null;attachedMap="";attachedPdfText="";attachedPdfName=""})}
      Spacer(Modifier.height(10.dp))}
+    if(showAttach){
+     Row(Modifier.fillMaxWidth().padding(bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF170C2E)).clickable{showAttach=false;imagePicker.launch("image/*")}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+       LineIcon("image",GoldLight,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
+       Column{Text("Image",color=Cream,fontWeight=FontWeight.Bold);Text("Photo or screenshot",color=Muted,fontSize=12.sp)}}
+      Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF170C2E)).clickable{showAttach=false;imagePicker.launch("application/pdf")}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+       LineIcon("doc",GoldLight,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
+       Column{Text("File",color=Cream,fontWeight=FontWeight.Bold);Text("PDF document",color=Muted,fontSize=12.sp)}}}}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom){
-     LineIcon("plus",accent,Modifier.size(26.dp).clickable{imagePicker.launch("*/*")}.padding(bottom=8.dp))
+     LineIcon("plus",if(showAttach)Gold else accent,Modifier.size(26.dp).clickable{showAttach=!showAttach}.padding(bottom=8.dp))
      Box(Modifier.width(10.dp))
      BasicTextField(input,{v->
        if(v.length-input.length>60&&v.length>80){val add=if(input.isNotEmpty()&&v.startsWith(input))v.removePrefix(input).trim() else v.trim();pasted=if(pasted.isEmpty())add else pasted+"\n\n"+add}else input=v},
