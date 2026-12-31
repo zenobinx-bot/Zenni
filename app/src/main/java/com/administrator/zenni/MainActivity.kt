@@ -69,7 +69,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 
-data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false,val steps:String="")
+data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:Boolean=false,val steps:String="",val imageUri:String="")
 data class Reminder(val text:String,val at:Long)
 object BrainLog{var steps=mutableListOf<String>()}
 object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
@@ -1046,8 +1046,30 @@ fun evalMath(raw:String):String?{
  LastMathResult=result;return "Calculated, Administrator: "+steps.joinToString(", then ")+". Final answer: "+fmtNum(result)+"."}
 fun fmtNum(d:Double):String=if(d==d.toLong().toDouble())d.toLong().toString() else String.format("%.4f",d).trimEnd('0').trimEnd('.')
 fun eyesOn(ctx:Context):Boolean=(android.provider.Settings.Secure.getString(ctx.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?:"").contains(ctx.packageName)
+
+val TypoBase=listOf("from","latest","the","receive","address","separate","definitely","government","environment","believe","calendar","coming","committed","comparison","conscious","disappear","embarrass","existence","experience","finally","foreign","friend","happened","knowledge","library","maintenance","necessary","noticeable","occasion","possession","preference","publicly","referring","remember","repetition","rhythm","similar","speech","successful","surprise","tomorrow","truly","writing","open","close","exit","search","google","chrome","whatsapp","settings","camera","gallery","calculator","battery","notification","reminder","guide","account","password","download","upload","install","permission","screen","phone","android","version","price","nigeria","samsung","tecno","message","picture","image","file","folder","button","tap","click","scroll","return","leave","enter","launch","start","switch","delete","clear","create","explain","define","compare","question","answer","because","people","really","please","thanks","morning","evening","afternoon","birthday","identity","assistant","administrator","storage","memory","internet","online","offline","website","browser","youtube","facebook","instagram","telegram","contacts","messages","weather","news","today","yesterday","family","school","university","linguistics","dictionary","meaning","example","sentence","paragraph","chapter","story","novel","character","language","english","translation","grammar","spelling","correct","mistake","problem","solution","important","different","together","another","between","through","without","before","after","again","always","never","sometimes","already","still","just","very","much","many","more","most","other","only","also","back","home","here","there","where","when","what","which","while","about","would","could","should","there","their","they","them","then","than","that","this","with","will","your","yours","mine","ours")
+val TypoLib:Map<String,String> by lazy{
+ val m=mutableMapOf("form" to "from","lastest" to "latest","teh" to "the","guild" to "guide","libery" to "library","libary" to "library","watsapp" to "whatsapp","gogle" to "google","accout" to "account","downlaod" to "download","screan" to "screen","phnoe" to "phone","andriod" to "android","verison" to "version","prcie" to "price","nigera" to "nigeria")
+ val baseSet=TypoBase.toSet()
+ for(w in TypoBase){
+  for(i in w.indices){val d=w.removeRange(i,i+1);if(d.length>=3&&d !in baseSet)m.putIfAbsent(d,w)}
+  for(i in 0 until w.length-1){val t=w.substring(0,i)+w[i+1]+w[i]+w.substring(i+2);if(t !in baseSet)m.putIfAbsent(t,w)}
+  for(i in w.indices){val d=w.substring(0,i)+w[i]+w.substring(i);if(d !in baseSet)m.putIfAbsent(d,w)}
+ }
+ m}
+fun fixTypos(text:String):String{
+ return text.split(Regex("(?<=\\s)|(?=\\s)")).joinToString(""){w->
+  val core=w.trim().trim('.',',','!','?').lowercase()
+  val fixed=TypoLib[core]
+  if(fixed==null||core.length<3)w else w.replace(Regex("(?i)"+Regex.escape(core)),fixed)}}
+fun normalizeCommand(text:String):String{
+ var t=fixTypos(text)
+ val syn=listOf("bring up" to "open","go to" to "open","come out of" to "exit from","come out" to "exit","close it" to "exit","go back home" to "go home","return to home" to "go home","take me home" to "go home")
+ for((a,b) in syn)t=t.replace(Regex("(?i)\\b"+Regex.escape(a)+"\\b"),b)
+ return t}
+
 suspend fun tryCommands(ctx:Context,rawIn:String):String?{
- var raw=rawIn.trim()
+ var raw=normalizeCommand(rawIn.trim())
  val lowAll=raw.lowercase()
  if(lowAll=="cancel"||lowAll=="cancel that")return "Cancelled, Administrator. Nothing further will run from that instruction."
  val natural=listOf(
@@ -1120,7 +1142,7 @@ suspend fun tryCommands(ctx:Context,rawIn:String):String?{
    (low.contains("recents")&&(low.contains("clear")||low.contains("delete")||low.contains("remove")||low.contains("close all")))||low=="recents"->
     {if(!eyesOn(ctx))out.add("I need my eyes on in Accessibility to clear recents, Administrator.")
      else{ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","clear_recents"));delay(1600);out.add("Recents cleared, Administrator, if your phone showed Clear all.")}}
-   low=="home"||low=="go home"||low=="exit"||low.contains("return home")||low.contains("home screen")||low.contains("close the current application")->
+   low=="home"||low=="go home"||low=="exit"||low.startsWith("exit ")||low.contains("return home")||low.contains("home screen")||low.contains("close the current application")->
     {if(eyesOn(ctx))ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName).putExtra("cmd","home"))
      else try{ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}catch(e:Exception){}
      out.add("Home, Administrator.")}
@@ -1253,7 +1275,8 @@ class MainActivity:ComponentActivity(){
   val imgMap=if(attachedMap.isNotBlank())attachedMap else if(lastImageMap.isNotBlank()&&(followWords.contains("answer")||followWords.contains("question")||followWords.contains("that")||followWords.any{it.isDigit()}))lastImageMap else ""
   if(attachedMap.isNotBlank()&&attachedMap!="NO_TEXT_FOUND")lastImageMap=attachedMap
   val typedRaw=(spoken?:input).trim()
-  val sentPdfText=attachedPdfText;val sentPdfName=attachedPdfName
+  if(readingImage){Toast.makeText(ctx,"Wait, Administrator. I am still reading that image.",Toast.LENGTH_SHORT).show();return}
+   val sentUri=attachedUri?:"";val sentPdfText=attachedPdfText;val sentPdfName=attachedPdfName
   if(sentPdfText.isNotBlank()){chatPdf[chat.id]=sentPdfText;chatPdfName[chat.id]=sentPdfName}
   val typed=if(typedRaw.isEmpty()&&sentPdfText.isNotBlank())"I posted a PDF" else if(typedRaw.isEmpty()&&imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")"Look at this image and tell me what it says" else typedRaw
   val t=listOf(pasted.trim(),typed).filter{it.isNotEmpty()}.joinToString("\n\n")
@@ -1261,7 +1284,7 @@ class MainActivity:ComponentActivity(){
   editingIndex?.let{idx->replyGen[chat.id]=(replyGen[chat.id]?:0)+1;while(chat.msgs.size>idx)chat.msgs.removeAt(chat.msgs.lastIndex);editingIndex=null}
   if(chat.msgs.isEmpty()&&chat.title=="New chat") chat.title=(if(typed.isNotEmpty())typed else "Pasted text").take(34)
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
-  if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true))
+  if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true,imageUri=if(sentPdfText.isBlank())sentUri else ""))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
   val remAt=Regex("remind me(?: to| of| about)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
    ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
@@ -1455,10 +1478,14 @@ class MainActivity:ComponentActivity(){
           Box(Modifier.widthIn(max=280.dp).clip(RoundedCornerShape(24.dp)).background(if(m.pastedWords>0)Color(0xFF1B0F38) else if(dark)Color(0xFFD9A441) else Color(0xFFC98F2D)).border(1.dp,Color(0xFFF0C978),RoundedCornerShape(24.dp))
            .pointerInput(idx){detectTapGestures(onTap={bubbleMenu=idx},onLongPress={bubbleMenu=idx})}
            .padding(horizontal=16.dp,vertical=12.dp)){
-           if(m.pastedWords>0)Row(verticalAlignment=Alignment.CenterVertically){
+           Column{
+            if(m.imageUri.isNotBlank()){val bmp=remember(m.imageUri){try{ctx.contentResolver.openInputStream(Uri.parse(m.imageUri))?.use{BitmapFactory.decodeStream(it)}}catch(e:Exception){null}}
+             if(bmp!=null)Image(bmp.asImageBitmap(),contentDescription="Sent image",modifier=Modifier.widthIn(max=248.dp).heightIn(max=300.dp).clip(RoundedCornerShape(16.dp)),contentScale=ContentScale.Fit)
+             Spacer(Modifier.height(8.dp))}
+            if(m.pastedWords>0)Row(verticalAlignment=Alignment.CenterVertically){
              LineIcon("doc",GoldLight,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
              Column{Text("Pasted text",color=Cream,fontWeight=FontWeight.Bold);Text("${m.pastedWords} words",color=Muted,fontSize=12.sp)}}
-            else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}
+            else Text(m.text,color=Color(0xFF2A1A05),fontSize=textSize.sp)}}
           DropdownMenu(bubbleMenu==idx,{bubbleMenu=null},containerColor=Color(0xFF2E1D57),shape=RoundedCornerShape(20.dp)){
            DropdownMenuItem({Text("Copy",color=Cream)},{bubbleMenu=null
             val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
