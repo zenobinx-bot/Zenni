@@ -260,10 +260,30 @@ val Cream=Color(0xFFF0EAFF); val Muted=Color(0xFF9D8FC4)
 val LightBg=Color(0xFFB3A1D6); val LightPanel=Color(0xFFC2B2E0)
 
 class BrainKey(val name:String,val url:String,val model:String,val key:String)
+fun answerMode(tIn:String):Pair<String,String>{
+ val t=tIn.lowercase().trim()
+ return when{
+  listOf("summarize","summarise","summary","shorten","in short","briefly").any{t.contains(it)}->
+   "SUMMARISE" to "MODE: SUMMARISE. Give the whole thing compressed but complete: headline, main idea in 2-3 sentences, then the important points in order. Nothing important dropped, no new detail invented."
+  t.startsWith("who is")||t.startsWith("who was")||t.startsWith("tell me about")->
+   "PROFILE" to "MODE: PROFILE. This is a who-is-this ask, never a short note. Write a full arranged profile: WHO THEY ARE (identity, where from, what they do), WHAT THEY ARE KNOWN FOR, THEIR STORY SO FAR (beginning to now, in order, with years), NOTABLE WORK OR MOMENTS, and CURRENT STATUS if evidence gives it. Several sentences per section. Key points alone are a failure here."
+  listOf("example","for instance","like what").any{t.contains(it)}->
+   "EXAMPLES" to "MODE: EXAMPLES. Explain briefly, then give 3-5 concrete examples, each with one line on why it counts. Examples carry the answer."
+  listOf("compare","difference between"," vs ","versus","better than").any{t.contains(it)}->
+   "COMPARE" to "MODE: COMPARE. Side by side: what each is, where they differ point by point, where they are the same, then a clear verdict for Administrator use."
+  listOf("how to","how do","how can","steps","recipe","cook").any{t.contains(it)}->
+   "GUIDE" to "MODE: GUIDE. Numbered steps in order, exact amounts/times/settings where known, warnings where a mistake is common, and what success looks like at the end."
+  listOf("why","explain","what is","what does","meaning","how does").any{t.contains(it)}->
+   "EXPLAIN" to "MODE: EXPLAIN. Teach it: plain definition first, then how/why it works in connected sentences, then one everyday example, then the common misunderstanding if there is one. Not a bullet dump."
+  listOf("latest","news","today","current","price","how much","when").any{t.contains(it)}->
+   "CURRENT" to "MODE: CURRENT. Lead with the newest fact and its date, then background, then what is still unconfirmed. Dates on every claim that can age."
+  else->"DIRECT" to "MODE: DIRECT. Answer the exact ask fully but without padding. Length follows the question: small ask, small answer; big ask, developed answer."
+ }
+}
 suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extra:String=""):String?{
  if(p.key.isBlank())return null
  return withContext(Dispatchers.IO){try{
-  val sys="You are Zenni, personal assistant to Administrator. Answer short and direct, straight to point. No filler unless asked. One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" Use the live web evidence when given and name the source briefly. If still unsure, give your best answer and say you are not fully sure. Never refuse with only I do not have that information. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
+  val sys="You are Zenni, personal assistant to Administrator. Direct, no filler, but length follows the MODE instruction in the brief: a profile or explanation is developed, never squeezed into a short note. CRITICAL: never repeat any source, evidence, or draft wording exactly. Everything you were given is raw material only. Rebuild it in your own sentences, your own order, your own structure. Only names, numbers, dates and short quoted titles may stay exact. If a sentence could be copied from the material, rewrite it.  One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" Use the live web evidence when given and name the source briefly. If still unsure, give your best answer and say you are not fully sure. Never refuse with only I do not have that information. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
   val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
   for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
   if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
@@ -290,8 +310,8 @@ suspend fun testBrain(url:String,model:String,key:String):String{
 suspend fun deepBrain(groqKey:String,openRouterKey:String,cloudflareToken:String,cloudflareAccount:String,geminiKey:String="",history:List<Msg>,ask:String,memory:String="",deepSearch:Boolean=false):String?{
  val keys=listOf(BrainKey("Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b",groqKey),BrainKey("OpenRouter","https://openrouter.ai/api/v1/chat/completions","openrouter/free",openRouterKey),BrainKey("Gemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","gemini-3.5-flash-lite",geminiKey),BrainKey("Cloudflare","https://api.cloudflare.com/client/v4/accounts/"+cloudflareAccount.filter{!it.isWhitespace()}+"/ai/v1/chat/completions","@cf/meta/llama-3.3-70b-instruct-fp8-fast",cloudflareToken)).filter{it.key.isNotBlank()&&!(it.name=="Cloudflare"&&cloudflareAccount.isBlank())}
  if(keys.isEmpty())return null
- val brief="ZENNI BRIEF. You are answering for Administrator through Zenni. Administrator request and material:\n"+ask+"\n\nINSTRUCTIONS: 1) The material may contain questions (exam, homework, screenshot text). Those questions ARE the task: answer them using your own knowledge. Never refuse because answers are not written in the material. 2) If Administrator did not specify which question, answer ALL of them, numbered to match. 3) Be detailed and exam-ready: definitions first, then points, examples where useful, respect marks shown: roughly 2 to 3 sentences of explanation plus an example for every 2 marks. A 7-mark part needs developed points, not one-line bullets. A 10-mark definition needs definition, key features, and example. 4) Simple clear English. Short paragraphs. Bold key terms. 5) Never mention briefs, maps, keys, models or comparing. Speak as Zenni. 6) If something is truly unreadable or missing, say exactly what is missing and answer the rest anyway."
- if(!deepSearch){for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent your question to "+k.name+" ("+k.model+").");val r=callBrain(k,history,brief,memory);if(r!=null){BrainLog.steps.add(k.name+" answered|"+k.name+" replied, so I used that answer and stopped. No need to waste the other keys.");return r};BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer, so I moved to the next key silently.")};return null}
+ val brief="ZENNI BRIEF. You are answering for Administrator through Zenni. Administrator request and material:\n"+ask+"\n\nINSTRUCTIONS: 1) The material may contain questions (exam, homework, screenshot text). Those questions ARE the task: answer them using your own knowledge. Never refuse because answers are not written in the material. 2) If Administrator did not specify which question, answer ALL of them, numbered to match. 3) Be detailed and exam-ready: definitions first, then points, examples where useful, respect marks shown: roughly 2 to 3 sentences of explanation plus an example for every 2 marks. A 7-mark part needs developed points, not one-line bullets. A 10-mark definition needs definition, key features, and example. 4) Simple clear English. Short paragraphs. Bold key terms. 5) Never mention briefs, maps, keys, models or comparing. Speak as Zenni. Follow the MODE instruction inside the request material exactly; it decides shape and length. Rewrite all material in your own words, never copy sentences from evidence or drafts. 6) If something is truly unreadable or missing, say exactly what is missing and answer the rest anyway."
+ if(!deepSearch){for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent your question to "+k.name+" ("+k.model+").");val r=callBrain(k,history,brief,memory);if(r!=null){BrainLog.steps.add(k.name+" answered|"+k.name+" replied first, so I stopped there. One responding key is enough. I rewrite its material in my own words, never copy it.");return r};BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer, so I moved to the next key silently.")};return null}
  val answers=mutableListOf<String>();for(k in keys){BrainLog.steps.add("Asking "+k.name+"|I sent "+k.name+" a detailed brief separately, so I can compare answers.");val r=callBrain(k,history,brief,memory);if(r!=null){answers.add(r);BrainLog.steps.add(k.name+" answered|Got an answer from "+k.name+" to compare.")}else BrainLog.steps.add(k.name+" failed|"+k.name+" did not answer in this deep search.")}
  if(answers.isEmpty())return null;if(answers.size==1)return answers[0]
  val joined=answers.mapIndexed{i,a->"Answer ${i+1}: "+a}.joinToString("\n\n")
@@ -627,7 +647,7 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
    val overlap=picked.any{p->val pw=p.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>3}.toSet()
     pw.isNotEmpty()&&wordsSet.intersect(pw).size.toFloat()/minOf(wordsSet.size,pw.size)>0.55f}
    if(!overlap)picked.add(sent)
-   if(picked.size>=4)break}
+   if(picked.size>=9)break}
   steps.add("Summarising|I broke every result into sentences, threw out playlist junk, links and non-English lines, scored the fact sentences, removed repeats, and kept "+picked.size+" for my own summary.")
   fun polish(tIn:String):String{
    var t=tIn.replace(Regex("\\([^)]*\\)")," ")
@@ -642,9 +662,15 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
   val rest=polished.filter{it!=definition}.sortedBy{p->
    Regex("\\b(19|20)\\d{2}\\b").find(p)?.value?.toIntOrNull()?:9999}
   if(definition!=null){
-   out.append("IN SHORT\n").append(definition).append("\n")
-   if(rest.isNotEmpty()){out.append("\nKEY POINTS\n")
-    for(p in rest)out.append("• ").append(p).append("\n")}}
+   out.append("WHO OR WHAT THIS IS\n").append(definition).append("\n")
+   val known=rest.filter{val l=it.lowercase();listOf("known for","famous","best known","recognised","recognized").any{x->l.contains(x)}}
+   val story=rest.filter{it !in known}
+   if(known.isNotEmpty()){out.append("\nWHAT THEY ARE KNOWN FOR\n")
+    for(p in known)out.append(p).append(" ")
+    out.append("\n")}
+   if(story.isNotEmpty()){out.append("\nTHE STORY SO FAR\n")
+    for(p in story)out.append(p).append(" ")
+    out.append("\n")}}
   else out.append("The results confirmed the name, Administrator, but gave me no clean English facts to summarise. Check my thinking for the scoreboard.\n")
   out.append("\nWHERE IT CAME FROM\n")
   for(r in displayRanked.take(3))out.append("• ").append(r.source).append(": ").append(r.title.take(80)).append("\n")
@@ -703,22 +729,9 @@ suspend fun tavilySearch(q:String,key:String):String{return withContext(Dispatch
   out.toString().take(7000)
  }catch(e:Exception){""}}}
 suspend fun webSearch(q:String,tavilyKey:String=""):String{
- val tv=tavilySearch(q,tavilyKey);if(tv.isNotBlank())return tv
- return withContext(Dispatchers.IO){
- val out=StringBuilder()
- try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
-  val ddg=fetchUrl("https://html.duckduckgo.com/html/?q="+enc)
-  val titles=Regex("result__a[^>]*>(.*?)</a>").findAll(ddg).map{stripHtml(it.groupValues[1])}.toList()
-  val snips=Regex("result__snippet[^>]*>(.*?)</a>").findAll(ddg).map{stripHtml(it.groupValues[1])}.toList()
-  for(i in 0 until minOf(5,titles.size)){out.append("Web: ").append(titles[i]).append(" - ").append(snips.getOrNull(i)?:"").append("\n")}
- }catch(e:Exception){}
- try{val enc=java.net.URLEncoder.encode(q,"UTF-8")
-  val wiki=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch="+enc)
-  val arr=org.json.JSONObject(wiki).optJSONObject("query")?.optJSONArray("search")
-  if(arr!=null)for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
-   out.append("Wikipedia: ").append(o.optString("title")).append(" - ").append(stripHtml(o.optString("snippet"))).append("\n")}
- }catch(e:Exception){}
- out.toString().take(4000)}}
+ if(tavilyKey.isBlank())return ""
+ val tv=tavilySearch(q,tavilyKey)
+ return if(tv.isBlank())"" else "TAVILY SUPPLEMENT (raw material, rewrite, never copy):\n"+tv}
 fun recallKnowledge(ctx:Context,q:String):String?{
  val stop=setOf("who","what","is","the","in","your","memory","remember","tell","me","about","do","you","know","saved","save","administrator","zenni","real","name","prefer","called","normal","day","which","year","when","she","her","him","his","born","birth","birthday","age","debut","song","first","answer","number","question","questions","define","term","explain","list","discuss","describe","part","give","show","again","that","this","from","with","for","and","are","was","were")
  val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2&&it !in stop}
@@ -1706,10 +1719,13 @@ class MainActivity:ComponentActivity(){
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
     val own=if(confirm==null&&recalled==null&&(isFact||picIntent.kind in listOf("clear","context"))&&!isCreate)ownSearch(if(picOnly)picIntent.subject else t) else SearchReport("",emptyList(),"",emptyList())
      steps.addAll(own.steps)
-     val web0=if(incognito)"" else if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
-    val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
-    if(web.isNotBlank())steps.add("Searching the web myself|I searched the live web for \""+t.take(60)+"\" and got "+web.lines().size+" results to use as evidence.")
-    else if((needsDeep||pdfAskQ)&&recalled==null&&isFact&&!isCreate)steps.add("Searching the web myself|I searched, but got nothing useful back. Data may be off or the sites refused.")
+     val web0=if(incognito)"" else if(confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
+    val web=if(web0.isBlank()&&!incognito&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
+     val mode=answerMode(t)
+     steps.add("Choosing how to answer|Mode: "+mode.first+". I decide the shape before writing: summarise, explain, profile, examples, guide, compare, current, or direct.")
+     if(!incognito&&isFact&&!isCreate&&recalled==null){
+      if(web.isNotBlank())steps.add("PLACE:Tavily|My own search ran first. Then Tavily added fresh sources to strengthen it. I compare both and rewrite everything myself.")
+      else steps.add("PLACE:Tavily|My own search ran first. Tavily added nothing this time, so I work from my own results alone.")}
     BrainLog.steps=mutableListOf()
     val definePhrase=t.lowercase().replace(Regex("^define (the term |the |term )?"),"").trim()
      val dictAnswer=if(!incognito&&read.chosen=="dictionary"&&read.target.length>2&&read.target!="the"&&(!t.lowercase().startsWith("define")||definePhrase.split(Regex("\\s+")).size<=1))dictionaryLookup(ctx,read.target) else null
@@ -1718,9 +1734,9 @@ class MainActivity:ComponentActivity(){
     val screenMap=if(screenAsk)ctx.getSharedPreferences("zenni_eyes",Context.MODE_PRIVATE).getString("screen_map","")?:"" else ""
     if(screenAsk)steps.add("Zenni eyes|"+if(screenMap.isBlank())"I have no screen map yet. My eyes may be off in Accessibility, or the app is blocking me." else "Read your screen structure on the phone: text, buttons and positions. No picture was taken or sent.")
     if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")steps.add("Reading your image|Read the text and positions on your phone. The image itself was not sent and will not be saved; only this map and your words go to the key.")
-    val brain=if(!incognito&&!pdfBring&&!pdfSave&&(needsDeep||pdfAskQ||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAskQ)"PDF QUESTION. Administrator asked: "+t+"\n\nPicked part from the PDF named "+pdfName+" (only this part, picked by Zenni systems on the phone):\n"+pdfPicked.second+"\n\nAnswer Administrator question from this part first. Use web evidence if given to check accuracy. Own words, clear, headlines in full caps if needed. Never mention picking, keys or comparing." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web+"\n\nMY OWN COMPARISON, results already scored with points, higher is stronger. Compare them, trust the top, and write the final summary in your own arranged words with a clear headline, short points, no rough dumping:\n"+own.evidence,deepSearch||pdfAsk||(pdfAskQ&&(lowT.contains("exam")||lowT.contains("marks")))||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
+    val brain=if(!incognito&&!pdfBring&&!pdfSave&&(needsDeep||(isFact&&!isCreate)||pdfAskQ||(screenAsk&&screenMap.isNotBlank())||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND"))&&confirm==null&&recalled==null)deepBrain(groqKey,openRouterKey,cloudflareToken,cloudflareAccount,geminiKey,chat.msgs.toList(),if(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")t+"\n\nImage map read on Administrator phone (text and positions only, image not sent):\n"+imgMap+"\nThe map contains the questions or content. Answer them fully using your own knowledge. If Administrator did not specify which, answer ALL." else if(pdfAskQ)"PDF QUESTION. Administrator asked: "+t+"\n\nPicked part from the PDF named "+pdfName+" (only this part, picked by Zenni systems on the phone):\n"+pdfPicked.second+"\n\nAnswer Administrator question from this part first. Use web evidence if given to check accuracy. Own words, clear, headlines in full caps if needed. Never mention picking, keys or comparing." else if(pdfAsk)"PDF DOCUMENT TASK. Administrator request: "+t+"\n\nMaterial to arrange into the PDF (if the request says that/this/above, this is it; if it names a topic, write the document on that topic; if notes are pasted in the request, arrange those notes and add nothing invented):\n"+(prevAnswer?:"")+"\n\nWrite ONLY the document itself. First line: a short clear TITLE in plain words. Then the content arranged like a genius handout: HEADLINES IN FULL CAPS, numbered points under the right headline, sub-points under points, conclusion last if it fits. Remove repetition, fix points sitting under the wrong headline, keep every important fact from the material. No chat talk, no mention of PDF, keys or comparing." else if(screenAsk)t+"\n\nScreen map from my eyes (text, buttons, positions only, no picture):\n"+screenMap.take(3500)+"\nExplain what Administrator is looking at and what to tap, using positions." else t+"\n\n"+mode.second,chats.filter{it.id!=chat.id&&it.msgs.isNotEmpty()}.take(6).joinToString(" | "){c->c.title+": "+c.msgs.takeLast(4).joinToString(" / "){m->(if(m.user)"Administrator: " else "Zenni: ")+m.text.take(160)}}+" Saved knowledge: "+loadKnowledge(ctx).take(3000)+" Live web evidence I searched myself, trust this over old knowledge for current things: "+web+"\n\nMY OWN COMPARISON, results already scored with points, higher is stronger. Compare them, trust the top, and write the final summary in your own arranged words with a clear headline, short points, no rough dumping:\n"+own.evidence,deepSearch||pdfAsk||(pdfAskQ&&(lowT.contains("exam")||lowT.contains("marks")))||(imgMap.isNotBlank()&&imgMap!="NO_TEXT_FOUND")) else null
     steps.addAll(BrainLog.steps)
-    if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|All keys failed or are empty, so I arranged the answer from my own web results instead of giving up.")
+    if(brain==null&&web.isNotBlank()&&recalled==null)steps.add("Keys did not answer|No API key responded, so I give you my own answer from my own search plus Tavily, arranged by me.")
     val cleanWeb=web.lines().filter{!it.lowercase().contains("youtube")&&!it.lowercase().contains("provided to")}.sortedByDescending{it.startsWith("Wikipedia:")}.firstOrNull()?.substringAfter(" - ","")?.take(400)?:""
     val pdfLocal=when{
      pdfSave->"Saved, Administrator. I broke "+pdfName+" down and saved it in detail, part by part, so future searches can pull any piece offline. This is the only way a PDF enters my memory, because you told me to."
@@ -1896,16 +1912,27 @@ class MainActivity:ComponentActivity(){
           else listOf(
            "Reading your message" to "I read exactly what you sent and matched it against what I know locally.",
            "Answering locally" to "This one did not need the keys, so I answered on the phone itself. No data used.")
+          fun stageOf(title:String):String=when{
+           title.startsWith("Reading")||title.startsWith("Breaking")||title.startsWith("Choosing")||title.startsWith("Picture")||title.startsWith("Dictionary")->"1 · UNDERSTANDING"
+           title.contains("memory",true)||title.startsWith("Found it")->"2 · MY MEMORY"
+           title.startsWith("PLACE:")&&!title.contains("Tavily")->"3 · MY OWN SEARCH"
+           title.contains("Tavily")||title.contains("web myself")->"4 · TAVILY CHECK"
+           title.startsWith("Asking")||title.contains("answered")||title.contains("failed")||title.contains("Keys")||title.contains("Deep")->"5 · API KEY"
+           else->"6 · WRITING AND SAVING"}
+          var lastStage=""
           for((t,d) in steps){
-            if(t.startsWith("PLACE:")){val place=t.removePrefix("PLACE:")
-             val pcol=when(place){"DuckDuckGo"->Color(0xFFDE5833);"DuckDuckGo Images"->Color(0xFFDE5833);"Wikipedia"->Color(0xFF333333);"Tavily"->Color(0xFF7C3AED);"Openverse"->Color(0xFF1B7F5A);"Google"->Color(0xFF4285F4);else->accent}
-             Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(top=4.dp)){
-              Box(Modifier.size(24.dp).clip(CircleShape).background(pcol),contentAlignment=Alignment.Center){
-               Text(place.take(1),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)}
-              Spacer(Modifier.width(8.dp));Text(place,color=fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}
-             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=32.dp,bottom=6.dp))}
-            else{Text("\u2022  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}}
+           val stage=stageOf(t)
+           if(stage!=lastStage){lastStage=stage
+            Text(stage,color=accent,fontSize=12.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp,bottom=4.dp))}
+           if(t.startsWith("PLACE:")){val place=t.removePrefix("PLACE:")
+            val pcol=when(place){"DuckDuckGo"->Color(0xFFDE5833);"DuckDuckGo Images"->Color(0xFFDE5833);"Wikipedia"->Color(0xFF333333);"Tavily"->Color(0xFF7C3AED);"Openverse"->Color(0xFF1B7F5A);"Google"->Color(0xFF4285F4);else->accent}
+            Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(top=4.dp,start=6.dp)){
+             Box(Modifier.size(24.dp).clip(CircleShape).background(pcol),contentAlignment=Alignment.Center){
+              Text(place.take(1),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+             Spacer(Modifier.width(8.dp));Text(place,color=fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}
+            Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=38.dp,bottom=6.dp))}
+           else{Text("•  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=6.dp))
+            Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=20.dp,bottom=6.dp))}}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
          Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
           if(m.webImages.isNotBlank()){

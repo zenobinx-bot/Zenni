@@ -40,57 +40,36 @@ class ZenniEyesService:AccessibilityService(){
  private var noNewScrolls=0
  private var autoScrolls=0
 
- private inner class RayView(c:Context,val mode:String,val x1:Float,val y1:Float,val x2:Float,val y2:Float):View(c){
+ private inner class CursorView(c:Context,val mode:String,val x1:Float,val y1:Float,val x2:Float,val y2:Float):View(c){
   private val startAt=System.currentTimeMillis()
-  private val duration=850L
+  private val duration=800L
   override fun onDraw(canvas:Canvas){
    super.onDraw(canvas)
    val t=((System.currentTimeMillis()-startAt).toFloat()/duration).coerceIn(0f,1f)
-   val fade=if(t<0.75f)1f else 1f-(t-0.75f)/0.25f
-   if(mode=="swipe"){
-    // head travels from start to end; glowing trail follows behind it
-    val hx=x1+(x2-x1)*t;val hy=y1+(y2-y1)*t
-    val tailT=(t-0.45f).coerceAtLeast(0f)
-    val tx=x1+(x2-x1)*tailT;val ty=y1+(y2-y1)*tailT
-    for((width,alpha) in listOf(46f to 40,26f to 90,12f to 170,5f to 255)){
-     val p=Paint().apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeWidth=width;isAntiAlias=true
-      color=Color.argb((alpha*fade).toInt(),167,139,250)}
-     canvas.drawLine(tx,ty,hx,hy,p)
-    }
-    for((radius,alpha) in listOf(52f to 50,32f to 110,16f to 220)){
-     val p=Paint().apply{style=Paint.Style.FILL;isAntiAlias=true
-      color=Color.argb((alpha*fade).toInt(),216,180,254)}
-     canvas.drawCircle(hx,hy,radius,p)
-    }
-    val core=Paint().apply{style=Paint.Style.FILL;isAntiAlias=true;color=Color.argb((255*fade).toInt(),255,255,255)}
-    canvas.drawCircle(hx,hy,7f,core)
-   }else{
-    // tap: rays strike inward, then rings pulse outward from the point
-    for(i in 0 until 8){
-     val ang=Math.PI*2*i/8
-     val outer=120f*(1f-t)+34f
-     val inner=26f
-     val p=Paint().apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeWidth=7f;isAntiAlias=true
-      color=Color.argb((200*fade).toInt(),196,181,253)}
-     canvas.drawLine(
-      x1+(kotlin.math.cos(ang)*outer).toFloat(),y1+(kotlin.math.sin(ang)*outer).toFloat(),
-      x1+(kotlin.math.cos(ang)*inner).toFloat(),y1+(kotlin.math.sin(ang)*inner).toFloat(),p)
-    }
-    for(k in 0 until 3){
-     val rt=((t+k*0.22f)%1f)
-     val radius=18f+rt*95f
-     val p=Paint().apply{style=Paint.Style.STROKE;strokeWidth=8f-rt*5f;isAntiAlias=true
-      color=Color.argb(((1f-rt)*230*fade).toInt(),167,139,250)}
-     canvas.drawCircle(x1,y1,radius,p)
-    }
-    for((radius,alpha) in listOf(44f to 60,26f to 130,13f to 235)){
-     val p=Paint().apply{style=Paint.Style.FILL;isAntiAlias=true
-      color=Color.argb((alpha*fade).toInt(),216,180,254)}
-     canvas.drawCircle(x1,y1,radius,p)
-    }
-    val core=Paint().apply{style=Paint.Style.FILL;isAntiAlias=true;color=Color.argb((255*fade).toInt(),255,255,255)}
-    canvas.drawCircle(x1,y1,6f,core)
+   // cursor travels: swipe = start to end; tap = arrives, presses, releases
+   val travel=if(mode=="swipe")t else (t/0.55f).coerceAtMost(1f)
+   val ease=travel*travel*(3f-2f*travel)
+   val fromX=if(mode=="swipe")x1 else x2-260f
+   val fromY=if(mode=="swipe")y1 else y2+300f
+   val cx=fromX+(x2-fromX)*ease
+   val cy=fromY+(y2-fromY)*ease
+   val press=if(mode=="tap"&&t in 0.55f..0.8f)0.82f else 1f
+   val size=92f*press
+   // classic arrow cursor, white fill, black outline, tip at top-left
+   val path=Path().apply{
+    moveTo(cx,cy)
+    lineTo(cx,cy+size)
+    lineTo(cx+size*0.30f,cy+size*0.72f)
+    lineTo(cx+size*0.46f,cy+size*1.08f)
+    lineTo(cx+size*0.62f,cy+size*1.0f)
+    lineTo(cx+size*0.47f,cy+size*0.66f)
+    lineTo(cx+size*0.78f,cy+size*0.66f)
+    close()
    }
+   val fill=Paint().apply{style=Paint.Style.FILL;color=Color.WHITE;isAntiAlias=true}
+   val stroke=Paint().apply{style=Paint.Style.STROKE;color=Color.BLACK;strokeWidth=7f;strokeJoin=Paint.Join.ROUND;isAntiAlias=true}
+   canvas.drawPath(path,fill)
+   canvas.drawPath(path,stroke)
    if(t<1f)postInvalidateDelayed(16)
   }
  }
@@ -98,13 +77,13 @@ class ZenniEyesService:AccessibilityService(){
   try{
    hidePulse()
    val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager
-   val v=RayView(this,mode,x1,y1,x2,y2)
+   val v=CursorView(this,mode,x1,y1,x2,y2)
    val type=if(Build.VERSION.SDK_INT>=26)WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
    val lp=WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,type,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT)
    wm.addView(v,lp);pulseView=v;pulseOn=true
-   handler.postDelayed({hidePulse()},950)
-  }catch(e:Exception){}
+   handler.postDelayed({hidePulse()},900)
+  }catch(ex:Exception){}
  }
  private fun showSwipeRay(){
   val w=resources.displayMetrics.widthPixels.toFloat()
@@ -114,7 +93,7 @@ class ZenniEyesService:AccessibilityService(){
  private fun showTapRay(x:Float,y:Float){showRay("tap",x,y,x,y)}
  private fun hidePulse(){
   pulseOn=false
-  try{val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager;pulseView?.let{wm.removeView(it)}}catch(e:Exception){}
+  try{val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager;pulseView?.let{wm.removeView(it)}}catch(ex:Exception){}
   pulseView=null
  }
  private fun topicHits():Int{
