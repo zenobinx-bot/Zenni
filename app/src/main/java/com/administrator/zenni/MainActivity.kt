@@ -2662,7 +2662,7 @@ class ZenniOrbView(ctx:Context):android.view.View(ctx){
    val baseY=cy+r*(0.08f+layer*0.16f)
    val a=r*(0.03f+amp*0.16f)*(1f-layer*0.22f)
    val len=r*(1.5f-layer*0.28f)
-   p.color=android.graphics.Color.argb(150-layer*38,255,255,255)
+   p.color=when(layer){0->android.graphics.Color.argb(165,96,190,255);1->android.graphics.Color.argb(175,38,130,240);else->android.graphics.Color.argb(195,16,84,200)}
    path.reset();path.moveTo(cx-r,baseY)
    var x=cx-r
    while(x<=cx+r){val t=(x-(cx-r))/(2f*r)
@@ -2670,6 +2670,23 @@ class ZenniOrbView(ctx:Context):android.view.View(ctx){
       +sin((x/(len*0.45f))*6.283f-phase*1.7f+layer).toFloat()*a*0.45f
     path.lineTo(x,y);x+=r/28f}
    path.lineTo(cx+r,cy+r);path.lineTo(cx-r,cy+r);path.close();c.drawPath(path,p)}
+  // mist and fog drifting inside the glass
+  for(m in 0..4){
+   val mx=cx+sin(phase*0.35f+m*1.7f).toFloat()*r*0.45f
+   val my=cy-r*0.35f+m*r*0.17f+cos(phase*0.5f+m*2.3f).toFloat()*r*0.05f
+   val mr=r*(0.42f+m*0.07f)
+   p.shader=android.graphics.RadialGradient(mx,my,mr,
+    intArrayOf(android.graphics.Color.argb(52,225,242,255),android.graphics.Color.argb(0,225,242,255)),
+    floatArrayOf(0f,1f),android.graphics.Shader.TileMode.CLAMP)
+   c.drawCircle(mx,my,mr,p)}
+  p.shader=null
+  // pale foam line riding the top wave
+  p.style=android.graphics.Paint.Style.STROKE;p.strokeWidth=max(1f,r*0.018f)
+  p.color=android.graphics.Color.argb(150,220,242,255);path.reset()
+  var fx=cx-r;val fBase=cy+r*0.08f;val fA=r*(0.03f+amp*0.16f)
+  while(fx<=cx+r){val fy=fBase+sin((fx/(r*1.5f))*6.283f+phase).toFloat()*fA+sin((fx/(r*0.675f))*6.283f-phase*1.7f).toFloat()*fA*0.45f
+   if(fx==cx-r)path.moveTo(fx,fy) else path.lineTo(fx,fy);fx+=r/28f}
+  c.drawPath(path,p);p.style=android.graphics.Paint.Style.FILL
   // cat icon cropped inside while in icon mode
   if(iconMode&&revealed&&catBmp!=null){p.alpha=235
    val s2=r*1.7f;c.drawBitmap(catBmp!!,null,android.graphics.RectF(cx-s2/2f,cy-s2/2f,cx+s2/2f,cy+s2/2f),p);p.alpha=255}
@@ -2696,7 +2713,7 @@ class ZenniOrbService:android.app.Service(){
  private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
  private var orbTarget=0f;private var orbNow=0f;private var curX=0f;private var curY=0f;private var curW=0f;private var curH=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.55f
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
- private var recognizer:SpeechRecognizer?=null
+ private var recognizer:SpeechRecognizer?=null;private var sessionText="";private var sessionActive=false;private var imeBottom=0;private var lastImeCheck=0L
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
  override fun onStartCommand(i:Intent?,f:Int,id:Int)=android.app.Service.START_STICKY
@@ -2714,19 +2731,20 @@ class ZenniOrbService:android.app.Service(){
   caption.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(16f);setColor(android.graphics.Color.argb(205,24,12,48))}
   caption.visibility=android.view.View.GONE
   box=android.widget.LinearLayout(this);box.orientation=android.widget.LinearLayout.HORIZONTAL
-  box.gravity=android.view.Gravity.CENTER_VERTICAL;box.addView(orb);box.addView(caption)
-  val size=dp(54f).toInt()
+  box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;box.addView(orb);box.addView(caption)
+  val size=dp(54f).toInt();val zone=dp(104f).toInt()
   orb.layoutParams=android.widget.LinearLayout.LayoutParams(size,size)
-  lp=android.view.WindowManager.LayoutParams(size,size,
+  lp=android.view.WindowManager.LayoutParams(zone,zone,
    if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
    android.graphics.PixelFormat.TRANSLUCENT)
   lp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
   val sh=resources.displayMetrics.heightPixels
-  lp.x=(resources.displayMetrics.widthPixels-dp(28f)).toInt();lp.y=(sh*0.66f).toInt();lp.alpha=0.55f
-  tx=lp.x.toFloat();ty=lp.y.toFloat();tw=size.toFloat();th=size.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat();curX=tx;curY=ty;curW=tw;curH=th
+  lp.x=(resources.displayMetrics.widthPixels-dp(78f)).toInt();lp.y=(sh*0.66f-dp(25f)).toInt();lp.alpha=0.55f
+  tx=lp.x.toFloat();ty=lp.y.toFloat();tw=zone.toFloat();th=zone.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat();curX=tx;curY=ty;curW=tw;curH=th
   try{wm.addView(box,lp)}catch(e:Exception){stopSelf();return}
-  orb.setOnTouchListener{v,e->onTouch(e);true}
+  box.setOnTouchListener{v,e->onTouch(e);true}
+  box.setOnApplyWindowInsetsListener{v,ins->try{imeBottom=if(Build.VERSION.SDK_INT>=30)ins.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0}catch(e:Exception){};ins}
   frameLoop()
  }
  private fun setTarget(x:Float,y:Float,w:Float,h:Float,alpha:Float,after:((()->Unit)?)=null){
@@ -2736,6 +2754,10 @@ class ZenniOrbService:android.app.Service(){
    val dt=if(lastFrame==0L)0.016f else ((now-lastFrame)/1e9f).coerceIn(0.001f,0.05f);lastFrame=now
    // critically-damped style easing: frame-rate independent, no jumps
    val k=1f-exp(-dt*7.5f)
+   if(now-lastImeCheck>250_000_000L){lastImeCheck=now
+    try{val ins=box.rootWindowInsets;if(ins!=null)imeBottom=if(Build.VERSION.SDK_INT>=30)ins.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0}catch(e:Exception){}
+    if(stage<=2){val sh2=resources.displayMetrics.heightPixels.toFloat()
+     ty=if(imeBottom>dp(180f))sh2-imeBottom-dp(110f) else sh2*0.66f-dp(25f)}}
    curX+=(tx-curX)*k;curY+=(ty-curY)*k;curW+=(tw-curW)*k;curH+=(th-curH)*k
    if(abs(tx-curX)<2f)curX=tx;if(abs(ty-curY)<2f)curY=ty;if(abs(tw-curW)<2f)curW=tw;if(abs(th-curH)<2f)curH=th
    lp.x=curX.toInt();lp.y=curY.toInt();lp.width=curW.toInt().coerceAtLeast(8);lp.height=curH.toInt().coerceAtLeast(8)
@@ -2756,15 +2778,15 @@ class ZenniOrbService:android.app.Service(){
  private fun onTouch(e:android.view.MotionEvent){
   when(e.action){
    android.view.MotionEvent.ACTION_DOWN->{
-    if(stage>=3){try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
+    if(stage>=3){sessionActive=false;try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
     else if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
     else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
-     orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(49f),lp.y.toFloat(),dp(58f),dp(58f),1f)}
+     orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(95f),lp.y.toFloat(),dp(104f),dp(104f),1f)}
     else if(stage==2){holding=true;holdStart=System.currentTimeMillis()}}
    android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
     if(holding){holding=false}
     if(stage==2&&!holding)handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
-     orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(28f),lp.y.toFloat(),dp(54f),dp(54f),0.55f)}},6000)}}}
+     orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(78f),lp.y.toFloat(),dp(104f),dp(104f),0.55f)}},6000)}}}
  private fun deploy(){if(stage>=3)return;stage=3;orb.iconMode=false;orb.revealed=false
   try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(45,120))}catch(e:Exception){}
   val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
@@ -2776,33 +2798,53 @@ class ZenniOrbService:android.app.Service(){
   fun glide(){if(glided)return;glided=true
    handler.postDelayed({ // glide to top-left, small, caption beside
     val small=dp(56f)
-    caption.visibility=android.view.View.VISIBLE;caption.text="Listening…"
+    box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START;caption.visibility=android.view.View.VISIBLE;caption.text="Listening…"
     orbTarget=small
     setTarget(dp(10f),dp(46f),dp(310f),dp(86f),1f){listen()}
    },650)}
   setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){glide()}
   handler.postDelayed({glide()},1600)}
- private fun listen(){stage=4;orb.ampTarget=0.18f
+ private fun listen(){stage=4;orb.ampTarget=0.18f;sessionText="";sessionActive=true
+  caption.text="Listening… say done when finished"
+  startRecognizer()}
+ private fun startRecognizer(){
+  if(!sessionActive)return
   try{recognizer?.destroy()}catch(e:Exception){}
-  if(!SpeechRecognizer.isRecognitionAvailable(this)){speakBack("I cannot hear on this phone yet, Administrator.");return}
+  if(!SpeechRecognizer.isRecognitionAvailable(this)){sessionActive=false;speakBack("I cannot hear on this phone yet, Administrator.");return}
   recognizer=SpeechRecognizer.createSpeechRecognizer(this)
   recognizer?.setRecognitionListener(object:RecognitionListener{
-   override fun onReadyForSpeech(p:Bundle?){caption.text="Listening…"}
+   override fun onReadyForSpeech(p:Bundle?){}
    override fun onBeginningOfSpeech(){}
    override fun onRmsChanged(rms:Float){orb.ampTarget=((rms+2f)/11f).coerceIn(0.12f,1f)}
    override fun onBufferReceived(b:ByteArray?){}
-   override fun onEndOfSpeech(){orb.ampTarget=0.14f;caption.text="Thinking…"}
-   override fun onError(e:Int){orb.ampTarget=0.12f;speakBack("I did not catch that, Administrator.")}
-   override fun onResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-    if(t.isEmpty())speakBack("I did not catch that, Administrator.") else answer(t)}
+   override fun onEndOfSpeech(){orb.ampTarget=0.14f}
+   override fun onError(e:Int){orb.ampTarget=0.12f
+    if(sessionActive)handler.postDelayed({startRecognizer()},350)}
+   override fun onResults(r:Bundle?){if(!sessionActive)return
+    val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+    if(t.isNotEmpty()){
+     val low=" "+t.lowercase().replace("'","")+" "
+     val endWords=listOf(" im done "," i am done "," thats all "," that is all "," done "," end "," bye "," goodbye "," finish "," finished ")
+     val hit=endWords.firstOrNull{low.contains(it)}
+     if(hit!=null){sessionActive=false
+      val before=t.lowercase().replace("'","").substringBefore(hit.trim()).trim()
+      val full=(sessionText+" "+before).trim()
+      caption.text=if(full.isEmpty())"Bye, Administrator." else full
+      if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)
+      return}
+     sessionText=(sessionText+" "+t).trim()
+     caption.text=sessionText+" …"}
+    if(sessionActive)handler.postDelayed({startRecognizer()},250)}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-    if(t.isNotEmpty())caption.text=t}
+    if(t.isNotEmpty())caption.text=(sessionText+" "+t).trim()+" …"}
    override fun onEvent(t:Int,p:Bundle?){}})
   val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
-   putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)}
-  try{recognizer?.startListening(i)}catch(e:Exception){speakBack("My microphone is busy, Administrator.")}}
+   putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,4000)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,4000)}
+  try{recognizer?.startListening(i)}catch(e:Exception){if(sessionActive)handler.postDelayed({startRecognizer()},600)}}
  private fun answer(t:String){caption.text="Thinking…";orb.ampTarget=0.3f
   Thread{var out:String?=null
    try{out=kotlinx.coroutines.runBlocking{tryCommands(this@ZenniOrbService,t)}}catch(e:Exception){}
@@ -2825,7 +2867,7 @@ class ZenniOrbService:android.app.Service(){
   handler.post(tick);handler.postDelayed({ZenniVoice.speak(text)},120)}
  private fun retreat(){caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
   val sh=resources.displayMetrics.heightPixels
-  orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(28f),sh*0.66f,dp(54f),dp(54f),0.55f)}
+  box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(78f),sh*0.66f-dp(25f),dp(104f),dp(104f),0.55f)}
  override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
   try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
 }
