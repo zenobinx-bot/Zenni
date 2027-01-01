@@ -1580,8 +1580,8 @@ class MainActivity:ComponentActivity(){
  var showSettings by remember{mutableStateOf(false)}; var showGames by remember{mutableStateOf(false)}; var gameTab by remember{mutableStateOf("list")};
  var guidePrefs=ctx.getSharedPreferences("zenni_guide",Context.MODE_PRIVATE)
  var guideTask by remember{mutableStateOf(guidePrefs.getString("task","")?:"")}
- var guideSteps by remember{mutableStateOf((guidePrefs.getString("steps","")?:"").split("\n---\n").filter{it.isNotBlank()})}
- var guideIdx by remember{mutableStateOf(guidePrefs.getInt("idx",0))}
+ var guideSteps by remember{mutableStateOf<List<String>>((guidePrefs.getString("steps","")?:"").split("\n---\n").filter{it.isNotBlank()})}
+ var guideIdx by remember{mutableStateOf<Int>(guidePrefs.getInt("idx",0))}
  var showGuide by remember{mutableStateOf(false)}
  var guideStuck by remember{mutableStateOf(false)}
  var guideConfirmLink by remember{mutableStateOf("")} var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
@@ -2140,17 +2140,17 @@ class MainActivity:ComponentActivity(){
      Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).clickable{guideStuck=!guideStuck}.padding(vertical=15.dp),contentAlignment=Alignment.Center){
       Text("Stuck",color=fg,fontWeight=FontWeight.Bold)}
      Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).clickable{
-       if(guideIdx<guideSteps.lastIndex){guideIdx++;guideStuck=false;guideSave()}
+       if(guideIdx+1<guideSteps.size){guideIdx=guideIdx+1;guideStuck=false;guideSave()}
       }.padding(vertical=15.dp),contentAlignment=Alignment.Center){
       Text("Skip",color=fg,fontWeight=FontWeight.Bold)}
      Box(Modifier.weight(1.4f).clip(RoundedCornerShape(16.dp)).background(accent).clickable{
-       if(guideIdx>=guideSteps.lastIndex){
-        guideSteps=emptyList();guideIdx=0;guideTask="";showGuide=false
+       if(guideIdx+1>=guideSteps.size){
+        guideSteps=emptyList<String>();guideIdx=0;guideTask="";showGuide=false
         guidePrefs.edit().clear().apply()
         chat.msgs.add(Msg("Guide finished, Administrator. Every step done. If something still does not work, tell me what your screen shows and I will check that part.",false))
-       } else {guideIdx++;guideStuck=false;guideSave()}
+       } else {guideIdx=guideIdx+1;guideStuck=false;guideSave()}
       }.padding(vertical=15.dp),contentAlignment=Alignment.Center){
-      Text(if(guideIdx>=guideSteps.lastIndex)"Finish" else "Done, next",color=Color.White,fontWeight=FontWeight.Bold)}}
+      Text(if(guideIdx+1>=guideSteps.size)"Finish" else "Done, next",color=Color.White,fontWeight=FontWeight.Bold)}}
    }
   }
   if(showGames){
