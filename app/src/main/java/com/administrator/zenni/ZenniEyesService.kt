@@ -385,6 +385,45 @@ class ZenniEyesService:AccessibilityService(){
   }catch(e:Exception){setStatus("Typing failed. Tap the box yourself.")}
  }
 
+
+ // ===== voice operation with cursor (build 595) =====
+ private fun opSwipe(x1:Float,y1:Float,x2:Float,y2:Float,dur:Long=900){
+  showRay("swipe",x1,y1,x2,y2)
+  try{val p=Path();p.moveTo(x1,y1);p.lineTo(x2,y2)
+   dispatchGesture(GestureDescription.Builder()
+    .addStroke(GestureDescription.StrokeDescription(p,120,dur)).build(),null,null)}catch(ex:Exception){}}
+ private fun opTapXY(x:Float,y:Float){
+  showRay("tap",x,y,x,y)
+  handler.postDelayed({try{val p=Path();p.moveTo(x,y)
+   dispatchGesture(GestureDescription.Builder()
+    .addStroke(GestureDescription.StrokeDescription(p,0,90)).build(),null,null)}catch(ex:Exception){}},650)}
+ private fun allNodes():List<AccessibilityNodeInfo>{
+  val out=mutableListOf<AccessibilityNodeInfo>()
+  fun walk(n:AccessibilityNodeInfo?,d:Int){if(n==null||d>16)return;out.add(n)
+   for(k in 0 until n.childCount)walk(n.getChild(k),d+1)}
+  try{walk(rootInActiveWindow,0)}catch(ex:Exception){}
+  return out}
+ private fun nodeLabel(n:AccessibilityNodeInfo)=
+  ((n.text?.toString()?:"")+" "+(n.contentDescription?.toString()?:"")).trim()
+ private fun tapNode(n:AccessibilityNodeInfo){val r=Rect();n.getBoundsInScreen(r)
+  opTapXY(((r.left+r.right)/2).toFloat(),((r.top+r.bottom)/2).toFloat())}
+ private fun editNode():AccessibilityNodeInfo?=
+  allNodes().firstOrNull{it.isEditable&&it.isFocused}?:allNodes().firstOrNull{it.isEditable}
+ private fun opScroll(dir:String){
+  val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat()
+  when(dir){
+   "up"->opSwipe(w/2,h*0.72f,w/2,h*0.30f)
+   "down"->opSwipe(w/2,h*0.30f,w/2,h*0.72f)
+   "left"->opSwipe(w*0.82f,h/2,w*0.18f,h/2)
+   "right"->opSwipe(w*0.18f,h/2,w*0.82f,h/2)}}
+ private fun deleteRecentsLoop(left:Int,lastSig:String,same:Int){
+  if(left<=0)return
+  val sig=allNodes().joinToString("|"){nodeLabel(it)}.take(600)
+  val low=sig.lowercase()
+  if(low.contains("no recent")||low.contains("no items")||same>=2)return
+  val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat()
+  opSwipe(w/2,h*0.62f,w/2,h*0.08f,650)
+  handler.postDelayed({deleteRecentsLoop(left-1,sig,if(sig==lastSig)same+1 else 0)},950)}
  private val cmdReceiver=object:BroadcastReceiver(){
   override fun onReceive(c:Context,i:Intent){
    when(i.getStringExtra("cmd")){
@@ -399,6 +438,38 @@ class ZenniEyesService:AccessibilityService(){
      handler.postDelayed({typeIntoGrok(i.getStringExtra("prompt")?:"",0)},900)
     }
     "grok_stop"->finishHunt()
+
+    "op_scroll"->opScroll(i.getStringExtra("dir")?:"up")
+    "op_back"->performGlobalAction(GLOBAL_ACTION_BACK)
+    "op_home"->performGlobalAction(GLOBAL_ACTION_HOME)
+    "op_recents"->performGlobalAction(GLOBAL_ACTION_RECENTS)
+    "op_tap_text"->{val name=(i.getStringExtra("name")?:"").lowercase()
+     val n=allNodes().filter{nodeLabel(it).lowercase().contains(name)}
+      .minByOrNull{nodeLabel(it).length}
+     if(n!=null)tapNode(n)}
+    "op_tap_index"->{val idx=i.getIntExtra("index",1)
+     val w=resources.displayMetrics.widthPixels
+     val rows=allNodes().filter{val r=Rect();it.getBoundsInScreen(r)
+       it.isClickable&&(r.right-r.left)>w*0.55&&(r.bottom-r.top)>90&&r.top>150}
+      .sortedBy{val r=Rect();it.getBoundsInScreen(r);r.top}
+     rows.getOrNull(idx-1)?.let{tapNode(it)}}
+    "op_message_box"->{editNode()?.let{tapNode(it)}}
+    "op_type"->{val add=i.getStringExtra("text")?:"";val n=editNode()
+     if(n!=null){val cur=n.text?.toString()?:""
+      val base=if(cur.lowercase().startsWith("message")||cur.lowercase().startsWith("type"))"" else cur
+      val b=Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+       (base+" "+add).trim())
+      n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)}}
+    "op_clear"->{val n=editNode();if(n!=null){val b=Bundle()
+      b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"")
+      n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)}}
+    "op_send"->{val n=allNodes().firstOrNull{val l=nodeLabel(it).lowercase()
+       l=="send"||l.contains("send message")||l.contains("send button")}
+     if(n!=null)tapNode(n) else {val w=resources.displayMetrics.widthPixels.toFloat()
+       val h=resources.displayMetrics.heightPixels.toFloat();opTapXY(w*0.92f,h*0.93f)}}
+    "op_delete_recents"->{performGlobalAction(GLOBAL_ACTION_RECENTS)
+     handler.postDelayed({deleteRecentsLoop(25,"",0)},1300)}
+
     "clear_recents"->{performGlobalAction(GLOBAL_ACTION_RECENTS)
      handler.postDelayed({
       try{val root=rootInActiveWindow

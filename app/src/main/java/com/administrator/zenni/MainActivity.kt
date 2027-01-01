@@ -1632,7 +1632,8 @@ class MainActivity:ComponentActivity(){
    override fun onEndOfSpeech(){listening=false}
    override fun onError(e:Int){listening=false;if(e!=7&&e!=6)Toast.makeText(ctx,"I did not catch that. Tap mic and try again",Toast.LENGTH_SHORT).show()}
    override fun onResults(r:Bundle?){listening=false;val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty();if(t.isNotEmpty()){input="";sendRef.value?.invoke(t)}}
-   override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(t.isNotEmpty())input=t}
+   override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+    if(t.isNotBlank()){if(pendingRun!=null)cancelPending();if(typingMode&&Regex("(?i)\\bstop\\b").containsMatchIn(t)){typingMode=false;stopSwallow=true}}}
    override fun onEvent(t:Int,p:Bundle?){}
   })
   val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
@@ -2714,6 +2715,68 @@ class ZenniOrbService:android.app.Service(){
  private var orbTarget=0f;private var orbNow=0f;private var curX=0f;private var curY=0f;private var curW=0f;private var curH=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0f
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null;private var sessionText="";private var sessionActive=false;private var imeBottom=0;private var lastImeCheck=0L
+ private var pendingRun:Runnable?=null
+ private var typingMode=false;private var stopSwallow=false;private var operateMode=false
+ private fun opCmd(cmd:String,extra:(Intent)->Unit={}){
+  try{sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(packageName)
+   .putExtra("cmd",cmd).also(extra))}catch(e:Exception){}}
+ private fun confirmResume(words:String="Done."){
+  caption.text=words;speakBack(words,true)}
+ private var panel:android.widget.ScrollView?=null;private var panelText:android.widget.TextView?=null
+ private var panelImgs:android.widget.GridLayout?=null;private var edgeView:EdgePulseView?=null
+ private fun spotDir():java.io.File{val d=java.io.File(cacheDir,"zenni_spot");if(!d.exists())d.mkdirs()
+  val cut=System.currentTimeMillis()-24*3600*1000L
+  try{d.listFiles()?.forEach{if(it.lastModified()<cut)it.delete()}}catch(e:Exception){}
+  return d}
+ private fun spotBitmap(url:String):android.graphics.Bitmap?{
+  val f=java.io.File(spotDir(),url.hashCode().toString()+".img")
+  if(f.exists()&&System.currentTimeMillis()-f.lastModified()<24*3600*1000L)
+   return try{android.graphics.BitmapFactory.decodeFile(f.absolutePath)}catch(e:Exception){null}
+  return try{val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+   c.connectTimeout=12000;c.readTimeout=20000;c.setRequestProperty("User-Agent","Mozilla/5.0")
+   val bytes=c.inputStream.readBytes();f.writeBytes(bytes)
+   android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)}catch(e:Exception){null}}
+ private fun showResults(text:String,urls:List<String>){
+  try{
+   if(panel==null){
+    val inner=android.widget.LinearLayout(this);inner.orientation=android.widget.LinearLayout.VERTICAL
+    inner.setPadding(dp(14f).toInt(),dp(12f).toInt(),dp(14f).toInt(),dp(12f).toInt())
+    panelText=android.widget.TextView(this);panelText!!.setTextColor(android.graphics.Color.WHITE);panelText!!.textSize=13.5f
+    panelImgs=android.widget.GridLayout(this);panelImgs!!.columnCount=6
+    inner.addView(panelText);inner.addView(panelImgs)
+    panel=android.widget.ScrollView(this);panel!!.addView(inner)
+    panel!!.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(20f);setColor(android.graphics.Color.argb(232,20,10,42))}
+    val plp=android.view.WindowManager.LayoutParams((resources.displayMetrics.widthPixels*0.8f).toInt(),dp(300f).toInt(),
+     if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
+     android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,android.graphics.PixelFormat.TRANSLUCENT)
+    plp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
+    plp.x=dp(10f).toInt();plp.y=dp(140f).toInt()
+    wm.addView(panel,plp)}
+   panel!!.visibility=android.view.View.VISIBLE;panel!!.scrollTo(0,0)
+   panelText!!.text=text
+   panelImgs!!.removeAllViews()
+   val cell=((resources.displayMetrics.widthPixels*0.8f-dp(40f))/6).toInt()
+   val slots=urls.take(6).map{val iv=android.widget.ImageView(this)
+    iv.layoutParams=android.widget.GridLayout.LayoutParams().apply{width=cell;height=cell;setMargins(3,3,3,3)}
+    iv.scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+    iv.setBackgroundColor(android.graphics.Color.argb(90,90,60,160))
+    panelImgs!!.addView(iv);iv}
+   Thread{urls.take(6).forEachIndexed{i,u->val b=spotBitmap(u)
+    if(b!=null)handler.post{try{slots[i].setImageBitmap(b)}catch(e:Exception){}}}}.start()
+  }catch(e:Exception){}}
+ private fun hidePanel(){try{panel?.visibility=android.view.View.GONE}catch(e:Exception){}}
+ private fun edgePulse(){
+  try{edgeView?.let{wm.removeView(it)}
+   val ev=EdgePulseView(this);edgeView=ev
+   val elp=android.view.WindowManager.LayoutParams(-1,-1,
+    if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
+    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+    android.graphics.PixelFormat.TRANSLUCENT)
+   wm.addView(ev,elp)
+   handler.postDelayed({try{wm.removeView(ev)}catch(e:Exception){};if(edgeView===ev)edgeView=null},2400)
+  }catch(e:Exception){}}
+ private fun cancelPending(){pendingRun?.let{handler.removeCallbacks(it)};pendingRun=null}
+ private fun schedulePending(delay:Long,full:String){cancelPending();val r=Runnable{pendingRun=null;if(sessionActive){sessionActive=false;try{recognizer?.cancel()}catch(e:Exception){};caption.text=if(full.isEmpty())"Bye, Administrator." else "On it.";if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)}};pendingRun=r;handler.postDelayed(r,delay)}
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
  override fun onStartCommand(i:Intent?,f:Int,id:Int):Int{
@@ -2806,7 +2869,7 @@ class ZenniOrbService:android.app.Service(){
  private fun onTouch(e:android.view.MotionEvent){
   when(e.action){
    android.view.MotionEvent.ACTION_DOWN->{
-    if(stage>=3){sessionActive=false;try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
+    if(stage>=3){cancelPending();sessionActive=false;try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
     else if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
     else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
      orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(131f),lp.y.toFloat(),dp(140f),dp(140f),1f)}
@@ -2815,7 +2878,7 @@ class ZenniOrbService:android.app.Service(){
     if(holding){holding=false}
     if(stage==2&&!holding)handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
      orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(114f),lp.y.toFloat(),dp(140f),dp(140f),0f)}},6000)}}}
- private fun deploy(){if(stage>=3)return;stage=3;orb.iconMode=false;orb.revealed=false
+ private fun deploy(){if(stage>=3)return;stage=3;edgePulse();hidePanel();orb.iconMode=false;orb.revealed=false
   try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(45,120))}catch(e:Exception){}
   val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
   val big=dp(228f)
@@ -2833,7 +2896,7 @@ class ZenniOrbService:android.app.Service(){
   setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){glide()}
   handler.postDelayed({glide()},1600)}
  private fun listen(){stage=4;orb.ampTarget=0.18f;sessionText="";sessionActive=true
-  caption.text="Listening… say done when finished"
+  caption.text="Listening…"
   startRecognizer()}
  private fun startRecognizer(){
   if(!sessionActive)return
@@ -2854,17 +2917,21 @@ class ZenniOrbService:android.app.Service(){
      val low=" "+t.lowercase().replace("'","")+" "
      val endWords=listOf(" im done "," i am done "," thats all "," that is all "," done "," end "," bye "," goodbye "," finish "," finished ")
      val hit=endWords.firstOrNull{low.contains(it)}
-     if(hit!=null){sessionActive=false
+     if(hit!=null){
       val before=t.lowercase().replace("'","").substringBefore(hit.trim()).trim()
       val full=(sessionText+" "+before).trim()
-      caption.text=if(full.isEmpty())"Bye, Administrator." else full
-      if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)
-      return}
+      sessionText=full
+      caption.text="…"
+      schedulePending(2000,full)
+      handler.postDelayed({startRecognizer()},250);return}
+     cancelPending()
      sessionText=(sessionText+" "+t).trim()
-     caption.text=sessionText+" …"}
+     caption.text="Listening…"
+     if(Regex("(?i)^(open|launch|start) [a-z0-9]+( [a-z0-9]+)?$").matches(sessionText.trim()))
+      schedulePending(2330,sessionText.trim())}
     if(sessionActive)handler.postDelayed({startRecognizer()},250)}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-    if(t.isNotEmpty())caption.text=(sessionText+" "+t).trim()+" …"}
+    if(t.isNotBlank()&&pendingRun!=null)cancelPending()}
    override fun onEvent(t:Int,p:Bundle?){}})
   val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -2873,30 +2940,74 @@ class ZenniOrbService:android.app.Service(){
    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,4000)
    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,4000)}
   try{recognizer?.startListening(i)}catch(e:Exception){if(sessionActive)handler.postDelayed({startRecognizer()},600)}}
- private fun answer(t:String){caption.text="Thinking…";orb.ampTarget=0.3f
+ private fun answer(t:String){
+  val low=t.trim().lowercase().trimEnd('.','!')
+  fun done(words:String="Done."){operateMode=true;confirmResume(words)}
+  if(stopSwallow){stopSwallow=false
+   val before=t.trim().substringBeforeLast("stop","").trim().trimEnd(',',' ')
+   if(before.isNotBlank()&&before.lowercase()!="open message box")
+    opCmd("op_type"){it.putExtra("text",before)}
+   done("Stopped.");return}
+  if(typingMode){
+   when{
+    low=="stop"||low.startsWith("stop ")||low.endsWith(" stop")->{typingMode=false;done("Stopped.")}
+    low=="send"->{opCmd("op_send");done("Sent.")}
+    low=="delete"||low=="delete all"->{opCmd("op_clear");done("Deleted.")}
+    low=="back"->{typingMode=false;opCmd("op_back");done()}
+    else->{opCmd("op_type"){it.putExtra("text",t.trim())};done("…")}}
+   return}
+  when{
+   low=="back"||low=="go back"->{opCmd("op_back");done();return}
+   low=="go home"||low=="home"->{opCmd("op_home");done();return}
+   low in listOf("go to recent","go to recents","recent","recents","show recents","open recents")->{opCmd("op_recents");done();return}
+   low in listOf("delete recent","delete recents","clear recents","delete all recents")->{opCmd("op_delete_recents");done("On it.");return}
+   Regex("(?i)^scroll (up|down|left|right)( slowly| slow)?$").matches(low)->{
+    opCmd("op_scroll"){it.putExtra("dir",low.split(" ")[1])};done("…");return}
+   low.contains("open message box")||low.contains("tap message box")||low=="message box"->{
+    opCmd("op_message_box");typingMode=true;done("Type away.");return}
+   low=="send"->{opCmd("op_send");done("Sent.");return}
+   low=="delete"->{opCmd("op_clear");done("Deleted.");return}
+  }
+  val tapIdx=Regex("(?i)^tap (?:chat )?(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)$").find(low)
+  if(tapIdx!=null){val words=mapOf("one" to 1,"two" to 2,"three" to 3,"four" to 4,"five" to 5,"six" to 6,"seven" to 7,"eight" to 8,"nine" to 9,"ten" to 10)
+   val n=tapIdx.groupValues[1].toIntOrNull()?:words[tapIdx.groupValues[1]]?:1
+   opCmd("op_tap_index"){it.putExtra("index",n)};done();return}
+  val tapName=Regex("(?i)^tap (?:the )?(?:chat (?:with|named) )?(.+)$").find(low)
+  if(tapName!=null&&!low.startsWith("tap message")){
+   opCmd("op_tap_text"){it.putExtra("name",tapName.groupValues[1].trim())};done();return}
+  caption.text="Searching…";orb.ampTarget=0.3f
   Thread{var out:String?=null
    try{out=kotlinx.coroutines.runBlocking{tryCommands(this@ZenniOrbService,t)}}catch(e:Exception){}
+   var imgUrls:List<String> = emptyList();var searched=false
    if(out.isNullOrBlank()){try{
     val kp=getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)
     val web=kotlinx.coroutines.runBlocking{webSearch(t,kp.getString("tavily","")?:"")}
+    searched=web.isNotBlank()
+    if(searched){imgUrls=try{tavilyImages(t,kp.getString("tavily","")?:"")}catch(e:Exception){emptyList()}
+     if(imgUrls.size<6)imgUrls=(imgUrls+try{ddgImages(t)}catch(e:Exception){emptyList()}).distinct()
+     if(imgUrls.size<6)imgUrls=(imgUrls+try{openverseImages(t)}catch(e:Exception){emptyList()}).distinct()
+     imgUrls=imgUrls.take(6)}
     out=kotlinx.coroutines.runBlocking{deepBrain(kp.getString("groq","")?:"",kp.getString("openrouter","")?:"",kp.getString("cloudflare","")?:"",
       "48d3dbd9171bc63ab98f109b307c8dc0",kp.getString("gemini","")?:"",emptyList(),
-      t+"\n\nSearch findings, summarise short in your own words, never copy:\n"+web.take(3500))}
+      t+"\n\nSearch findings. Answer very short, maximum 3 short lines, straight to the point, own words, never copy:\n"+web.take(3500))}
     if(out.isNullOrBlank())out=if(web.isNotBlank())web.take(420) else reply(t,0)
    }catch(e:Exception){out=reply(t,0)}}
-   val finalOut=(out?:"I am here, Administrator.").substringBefore("\nPDFURI::").take(700)
-   handler.post{speakBack(finalOut)}}.start()}
- private fun speakBack(text:String){orb.ampTarget=0.5f
+   var finalOut=(out?:"I am here, Administrator.").substringBefore("\nPDFURI::").take(if(searched)340 else 700)
+   val actionWords=listOf("Done.","On it.","Opening it now.","Got it.","Right away.","There you go.")
+   if(!searched&&Regex("(?i)^(open|launch|start|close|exit|turn|set|play|pause|stop|call|message|send)\\b").containsMatchIn(t.trim())&&finalOut.length<160)
+    finalOut=actionWords.random()
+   handler.post{if(searched)showResults(finalOut,imgUrls);speakBack(finalOut,Regex("(?i)^(open|launch|start)\\b").containsMatchIn(t.trim()))}}.start()}
+ private fun speakBack(text:String,resume:Boolean=false){orb.ampTarget=0.5f
   ZenniVoice.init(this)
   val words=text.split(" ");var shown=0
   val tick=object:Runnable{override fun run(){shown++
    caption.text=words.take(shown).joinToString(" ")
-   if(shown<words.size)handler.postDelayed(this,190) else handler.postDelayed({retreat()},2600)}}
+   if(shown<words.size)handler.postDelayed(this,190) else if(resume)handler.postDelayed({if(stage>=3){sessionActive=true;caption.text="Listening…";startRecognizer()}},700) else handler.postDelayed({retreat()},if(panel?.visibility==android.view.View.VISIBLE)14000 else 2600)}}
   handler.post(tick);handler.postDelayed({ZenniVoice.speak(text)},120)}
- private fun retreat(){caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
+ private fun retreat(){hidePanel();caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
   val sh=resources.displayMetrics.heightPixels
   box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(114f),sh*0.80f-dp(43f),dp(140f),dp(140f),0f)}
- override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
+ override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){};try{panel?.let{wm.removeView(it)}}catch(e:Exception){};try{edgeView?.let{wm.removeView(it)}}catch(e:Exception){}
   try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
 }
 
@@ -2921,3 +3032,22 @@ class ZenniRecognitionService:android.speech.RecognitionService(){
  override fun onCancel(listener:Callback?){}
  override fun onStopListening(listener:Callback?){}
 }
+
+class EdgePulseView(ctx:Context):android.view.View(ctx){
+ private val start=System.currentTimeMillis()
+ private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+  style=android.graphics.Paint.Style.STROKE}
+ override fun onDraw(c:android.graphics.Canvas){
+  val t=(System.currentTimeMillis()-start)/1000f
+  // heartbeat: strong beat, small beat, rest
+  val ph=t%1.15f
+  val beat=Math.exp(-Math.pow((ph-0.12)/0.09,2.0))+0.55*Math.exp(-Math.pow((ph-0.38)/0.08,2.0))
+  val fade=if(t>1.9f)(2.4f-t)/0.5f else 1f
+  val a=(beat*fade).coerceIn(0.0,1.0)
+  val d=resources.displayMetrics.density
+  for(i in 0..2){
+   paint.strokeWidth=(3f+i*7f)*d*(0.6f+0.7f*a.toFloat())
+   paint.color=android.graphics.Color.argb((a*(150-i*45)).toInt().coerceIn(0,255),150,90,255)
+   val inset=paint.strokeWidth/2f
+   c.drawRoundRect(inset,inset,width-inset,height-inset,42f*d,42f*d,paint)}
+  if(t<2.4f)postInvalidateOnAnimation()}}
