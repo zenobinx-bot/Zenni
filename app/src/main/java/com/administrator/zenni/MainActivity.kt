@@ -2711,7 +2711,7 @@ class ZenniOrbService:android.app.Service(){
  private lateinit var lp:android.view.WindowManager.LayoutParams
  private val handler=android.os.Handler(android.os.Looper.getMainLooper())
  private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
- private var orbTarget=0f;private var orbNow=0f;private var curX=0f;private var curY=0f;private var curW=0f;private var curH=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.55f
+ private var orbTarget=0f;private var orbNow=0f;private var curX=0f;private var curY=0f;private var curW=0f;private var curH=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0f
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null;private var sessionText="";private var sessionActive=false;private var imeBottom=0;private var lastImeCheck=0L
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
@@ -2732,7 +2732,7 @@ class ZenniOrbService:android.app.Service(){
   caption.visibility=android.view.View.GONE
   box=android.widget.LinearLayout(this);box.orientation=android.widget.LinearLayout.HORIZONTAL
   box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;box.addView(orb);box.addView(caption)
-  val size=dp(54f).toInt();val zone=dp(104f).toInt()
+  val size=dp(54f).toInt();val zone=dp(140f).toInt()
   orb.layoutParams=android.widget.LinearLayout.LayoutParams(size,size)
   lp=android.view.WindowManager.LayoutParams(zone,zone,
    if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
@@ -2740,13 +2740,39 @@ class ZenniOrbService:android.app.Service(){
    android.graphics.PixelFormat.TRANSLUCENT)
   lp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
   val sh=resources.displayMetrics.heightPixels
-  lp.x=(resources.displayMetrics.widthPixels-dp(78f)).toInt();lp.y=(sh*0.66f-dp(25f)).toInt();lp.alpha=0.55f
+  lp.x=(resources.displayMetrics.widthPixels-dp(114f)).toInt();lp.y=(sh*0.80f-dp(43f)).toInt();lp.alpha=0f
   tx=lp.x.toFloat();ty=lp.y.toFloat();tw=zone.toFloat();th=zone.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat();curX=tx;curY=ty;curW=tw;curH=th
   try{wm.addView(box,lp)}catch(e:Exception){stopSelf();return}
   box.setOnTouchListener{v,e->onTouch(e);true}
   box.setOnApplyWindowInsetsListener{v,ins->try{imeBottom=if(Build.VERSION.SDK_INT>=30)ins.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0}catch(e:Exception){};ins}
   frameLoop()
+  // invisible bottom-corner gesture strips: diagonal swipe up-inward wakes her
+  for(side in 0..1){
+   val gv=android.view.View(this)
+   val glp=android.view.WindowManager.LayoutParams(dp(84f).toInt(),dp(44f).toInt(),
+    if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
+    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+    android.graphics.PixelFormat.TRANSLUCENT)
+   glp.gravity=android.view.Gravity.BOTTOM or if(side==0)android.view.Gravity.START else android.view.Gravity.END
+   var downX=0f;var downY=0f;var downT=0L;var fired=false
+   gv.setOnTouchListener{v,e->
+    when(e.action){
+     android.view.MotionEvent.ACTION_DOWN->{downX=e.rawX;downY=e.rawY;downT=System.currentTimeMillis();fired=false}
+     android.view.MotionEvent.ACTION_MOVE->{
+      val dx=e.rawX-downX;val dy=e.rawY-downY;val dt=System.currentTimeMillis()-downT
+      val inward=if(side==0)dx>dp(36f) else dx<-dp(36f)
+      if(!fired&&stage<=2&&dy<-dp(64f)&&inward&&dt in 120..900){fired=true;wakeFromGesture()}}}
+    true}
+   try{wm.addView(gv,glp)}catch(e:Exception){}}
  }
+ private fun wakeFromGesture(){
+  stage=2;orb.iconMode=true;orb.revealed=true
+  try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(35,110))}catch(e:Exception){}
+  val sh=resources.displayMetrics.heightPixels.toFloat()
+  orbTarget=dp(58f)
+  setTarget(resources.displayMetrics.widthPixels-dp(131f),sh*0.80f-dp(43f),dp(140f),dp(140f),1f)
+  handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
+   setTarget(resources.displayMetrics.widthPixels-dp(114f),sh*0.80f-dp(43f),dp(140f),dp(140f),0f)}},9000)}
  private fun setTarget(x:Float,y:Float,w:Float,h:Float,alpha:Float,after:((()->Unit)?)=null){
   tx=x;ty=y;tw=w;th=h;tAlpha=alpha;arrive=after}
  private fun frameLoop(){
@@ -2757,7 +2783,7 @@ class ZenniOrbService:android.app.Service(){
    if(now-lastImeCheck>250_000_000L){lastImeCheck=now
     try{val ins=box.rootWindowInsets;if(ins!=null)imeBottom=if(Build.VERSION.SDK_INT>=30)ins.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0}catch(e:Exception){}
     if(stage<=2){val sh2=resources.displayMetrics.heightPixels.toFloat()
-     ty=if(imeBottom>dp(180f))sh2-imeBottom-dp(110f) else sh2*0.66f-dp(25f)}}
+     ty=if(imeBottom>dp(180f))sh2-imeBottom-dp(146f) else sh2*0.80f-dp(43f)}}
    curX+=(tx-curX)*k;curY+=(ty-curY)*k;curW+=(tw-curW)*k;curH+=(th-curH)*k
    if(abs(tx-curX)<2f)curX=tx;if(abs(ty-curY)<2f)curY=ty;if(abs(tw-curW)<2f)curW=tw;if(abs(th-curH)<2f)curH=th
    lp.x=curX.toInt();lp.y=curY.toInt();lp.width=curW.toInt().coerceAtLeast(8);lp.height=curH.toInt().coerceAtLeast(8)
@@ -2774,19 +2800,19 @@ class ZenniOrbService:android.app.Service(){
    orb.layoutParams=android.widget.LinearLayout.LayoutParams(orbNow.toInt().coerceAtLeast(8),orbNow.toInt().coerceAtLeast(8))
    try{wm.updateViewLayout(box,lp)}catch(e:Exception){}
    orb.invalidate();frameLoop()}}
- private fun idleFade(){handler.postDelayed({if(stage==0)tAlpha=0.55f},3000)}
+ private fun idleFade(){handler.postDelayed({if(stage==0)tAlpha=0f},3000)}
  private fun onTouch(e:android.view.MotionEvent){
   when(e.action){
    android.view.MotionEvent.ACTION_DOWN->{
     if(stage>=3){sessionActive=false;try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
     else if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
     else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
-     orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(95f),lp.y.toFloat(),dp(104f),dp(104f),1f)}
+     orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(131f),lp.y.toFloat(),dp(140f),dp(140f),1f)}
     else if(stage==2){holding=true;holdStart=System.currentTimeMillis()}}
    android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
     if(holding){holding=false}
     if(stage==2&&!holding)handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
-     orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(78f),lp.y.toFloat(),dp(104f),dp(104f),0.55f)}},6000)}}}
+     orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(114f),lp.y.toFloat(),dp(140f),dp(140f),0f)}},6000)}}}
  private fun deploy(){if(stage>=3)return;stage=3;orb.iconMode=false;orb.revealed=false
   try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(45,120))}catch(e:Exception){}
   val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
@@ -2867,7 +2893,7 @@ class ZenniOrbService:android.app.Service(){
   handler.post(tick);handler.postDelayed({ZenniVoice.speak(text)},120)}
  private fun retreat(){caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
   val sh=resources.displayMetrics.heightPixels
-  box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(78f),sh*0.66f-dp(25f),dp(104f),dp(104f),0.55f)}
+  box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(114f),sh*0.80f-dp(43f),dp(140f),dp(140f),0f)}
  override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
   try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
 }
