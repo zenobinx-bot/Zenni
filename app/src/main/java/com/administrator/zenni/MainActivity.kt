@@ -1577,7 +1577,14 @@ class MainActivity:ComponentActivity(){
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
  var showAttach by remember{mutableStateOf(false)}; var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var showGames by remember{mutableStateOf(false)}; var gameTab by remember{mutableStateOf("list")}; var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
+ var showSettings by remember{mutableStateOf(false)}; var showGames by remember{mutableStateOf(false)}; var gameTab by remember{mutableStateOf("list")};
+ var guidePrefs=ctx.getSharedPreferences("zenni_guide",Context.MODE_PRIVATE)
+ var guideTask by remember{mutableStateOf(guidePrefs.getString("task","")?:"")}
+ var guideSteps by remember{mutableStateOf((guidePrefs.getString("steps","")?:"").split("\n---\n").filter{it.isNotBlank()})}
+ var guideIdx by remember{mutableStateOf(guidePrefs.getInt("idx",0))}
+ var showGuide by remember{mutableStateOf(false)}
+ var guideStuck by remember{mutableStateOf(false)}
+ var guideConfirmLink by remember{mutableStateOf("")} var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
   var tavilyKey by remember{mutableStateOf(keyPrefs.getString("tavily","")?:"")}
@@ -1810,35 +1817,45 @@ class MainActivity:ComponentActivity(){
      val webImgs=if(picUrls.isEmpty())emptyList() else if(incognito)picUrls else cachePictures(ctx,genChat,picUrls)
      if(wantImg)steps.add("Hunting pictures|Browsed like a human, only faster: searched \""+cleanSearchQuery(t)+"\", checked each picture title whole-word, kept "+webImgs.size+". "+if(incognito)"Incognito: not saved anywhere." else "Saved only for this chat, auto-deleted after 24 hours.")
      if(finalR.isBlank())finalR=if(wantImg)"Here you go, Administrator." else "Done, Administrator."
-     chat.msgs.add(Msg(finalR,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n"),webImages=webImgs.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else finalR.substringBefore("\nPDFURI::"))};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
+      val taskAsk=listOf("how to","how do i","install","download","set up","setup","grant","upload","build","fix","turn on","enable","register","create account","permission").any{lowT.contains(it)}
+      if(taskAsk){
+       val extracted=finalR.lines().map{it.trim()}.filter{Regex("^\\d+[.)]\\s+.+").containsMatchIn(it)}
+        .map{it.replace(Regex("^\\d+[.)]\\s+"),"").replace("**","").trim()}.filter{it.length>8}
+       if(extracted.size>=2){
+        guideTask=t.take(90);guideSteps=extracted;guideIdx=0;guideStuck=false
+        guidePrefs.edit().putString("task",guideTask).putString("steps",extracted.joinToString("\n---\n")).putInt("idx",0).apply()
+        steps.add("Guide ready|I turned this into "+extracted.size+" steps for your "+android.os.Build.MODEL+" on Android "+android.os.Build.VERSION.RELEASE+". The Guide button is above your message box. Chat still works.")
+        finalR=finalR+"\n\nGuide ready, Administrator. Tap Guide me below and I will walk you through it one step at a time."
+       }}
+      chat.msgs.add(Msg(finalR,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n"),webImages=webImgs.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else finalR.substringBefore("\nPDFURI::"))};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  sendRef.value={send(it)}
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
   ModalDrawerSheet(Modifier.width(292.dp),drawerContainerColor=if(dark)Color(0xFF2E1B57) else LightBg){
    Column(Modifier.fillMaxSize().padding(18.dp)){
-    Row(verticalAlignment=Alignment.CenterVertically){Orb(44.dp);Spacer(Modifier.width(12.dp))
+    Row(verticalAlignment=Alignment.CenterVertically){Orb(38.dp);Spacer(Modifier.width(12.dp))
      Text("Zenni",color=accent,fontSize=24.sp,fontFamily=FontFamily.Serif,letterSpacing=4.sp)
      Spacer(Modifier.weight(1f))
      LineIcon("x",muted,Modifier.size(22.dp).clickable{scope.launch{drawer.close()}}.padding(2.dp))}
-    Spacer(Modifier.height(18.dp))
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFFC9B8FF),Color(0xFF8B5CF6)))).clickable{newChat()}.padding(16.dp),contentAlignment=Alignment.Center){
+    Spacer(Modifier.height(12.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFFC9B8FF),Color(0xFF8B5CF6)))).clickable{newChat()}.padding(12.dp),contentAlignment=Alignment.Center){
      Row(verticalAlignment=Alignment.CenterVertically){
       LineIcon("newchat",Color.White,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
       Text("New Chat",color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp)}}
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF241447)).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("search",muted,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))
      BasicTextField(search,{search=it},Modifier.weight(1f),textStyle=TextStyle(color=Cream,fontSize=16.sp),decorationBox={if(search.isEmpty())Text("Search chats",color=muted);it()})}
     val shown=chats.filter{!it.archived&&(search.isEmpty()||it.title.contains(search,true))}
     LazyColumn(Modifier.weight(1f)){
      val pinned=shown.filter{it.pinned}; val recent=shown.filter{!it.pinned}
-     if(pinned.isNotEmpty()){item{Text("P I N N E D",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
+     if(pinned.isNotEmpty()){item{Text("P I N N E D",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=12.dp,bottom=6.dp))}
       items(pinned,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}}
-     item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp,bottom=8.dp))}
+     item{Text("R E C E N T",color=muted,fontSize=12.sp,modifier=Modifier.padding(top=12.dp,bottom=6.dp))}
       items(recent,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{if(currentId==c.id){val nxt=chats.firstOrNull{!it.archived&&it.id!=c.id};if(nxt!=null)currentId=nxt.id else newChat(false)}}){deleteChat(c)}}
       val arch=chats.filter{it.archived}
       if(arch.isNotEmpty()){
-       item{Row(Modifier.fillMaxWidth().clickable{showArch=!showArch}.padding(top=22.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+       item{Row(Modifier.fillMaxWidth().clickable{showArch=!showArch}.padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
         Text("A R C H I V E D  (${arch.size})",color=muted,fontSize=12.sp);Spacer(Modifier.width(8.dp))
         LineIcon(if(showArch)"chevU" else "chevD",muted,Modifier.size(16.dp))}}
        if(showArch)items(arch,key={it.id}){c->ChatRow(c,c.id==currentId,fg,{currentId=c.id;scope.launch{drawer.close()}},{}){deleteChat(c)}}
@@ -1846,35 +1863,35 @@ class MainActivity:ComponentActivity(){
       item{Text("Long-press a chat to rename, pin, archive, or delete it.",color=muted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=26.dp,bottom=10.dp))}
     }
     HorizontalDivider(color=Color(0xFF32205C))
-    Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("paw",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-     Text("Appearance",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
-    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showApps=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("apps",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp));Text("Apps",color=fg,fontSize=17.sp)}
-    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};notifSel.clear();showNotifs=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     Box{LineIcon("bell",accent,Modifier.size(24.dp))
+    Row(Modifier.fillMaxWidth().clickable{dark=!dark}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("paw",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+     Text("Appearance",color=fg,fontSize=15.sp);Spacer(Modifier.weight(1f));Text(if(dark)"Dark" else "Soft light",color=accent)}
+    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showApps=true}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("apps",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp));Text("Apps",color=fg,fontSize=15.sp)}
+    Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};notifSel.clear();showNotifs=true}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+     Box{LineIcon("bell",accent,Modifier.size(20.dp))
       val unseen=loadNotifs(ctx).count{!it.seen}
       if(unseen>0)Box(Modifier.align(Alignment.TopEnd).clip(CircleShape).background(Color(0xFFE53935)).padding(horizontal=5.dp,vertical=1.dp)){
        Text(if(unseen>99)"99+" else "$unseen",color=Color.White,fontSize=10.sp,fontWeight=FontWeight.Bold)}}
-     Spacer(Modifier.width(14.dp));Text("Notifications",color=fg,fontSize=17.sp)}
+     Spacer(Modifier.width(12.dp));Text("Notifications",color=fg,fontSize=15.sp)}
     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()}
       if(!incognito){incognito=true;incogStart=chat.msgs.size;Toast.makeText(ctx,"Incognito laboratory. Only me and the internet. No key, nothing saved.",Toast.LENGTH_LONG).show()}
       else{incognito=false;if(incogStart>=0){while(chat.msgs.size>incogStart)chat.msgs.removeAt(chat.msgs.lastIndex);incogStart=-1}
-       Toast.makeText(ctx,"Incognito closed. Nothing from it was saved.",Toast.LENGTH_LONG).show()}}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-      LineIcon("shield",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-      Text("Incognito laboratory",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(incognito)"ON" else "Off",color=accent)}
-     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};sdPicker.launch(null)}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-      LineIcon("doc",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-      Text("SD warehouse",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(sdTreeUri(ctx)!=null)"Ready" else "Grant folder",color=accent)}
-     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showGames=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-      LineIcon("box",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-      Text("Games with Zenni",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text("4 games",color=accent)}
-     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-     Text("Settings",color=fg,fontSize=17.sp)}
-     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-      LineIcon("shield",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
-      Text("Administrator",color=fg,fontSize=17.sp)}
+       Toast.makeText(ctx,"Incognito closed. Nothing from it was saved.",Toast.LENGTH_LONG).show()}}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("shield",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+      Text("Incognito laboratory",color=fg,fontSize=15.sp);Spacer(Modifier.weight(1f));Text(if(incognito)"ON" else "Off",color=accent)}
+     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};sdPicker.launch(null)}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("doc",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+      Text("SD warehouse",color=fg,fontSize=15.sp);Spacer(Modifier.weight(1f));Text(if(sdTreeUri(ctx)!=null)"Ready" else "Grant folder",color=accent)}
+     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showGames=true}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("box",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+      Text("Games with Zenni",color=fg,fontSize=15.sp);Spacer(Modifier.weight(1f));Text("4 games",color=accent)}
+     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+     LineIcon("gear",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+     Text("Settings",color=fg,fontSize=15.sp)}
+     Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("shield",accent,Modifier.size(20.dp));Spacer(Modifier.width(12.dp))
+      Text("Administrator",color=fg,fontSize=15.sp)}
    }
   }
  }){
@@ -2041,7 +2058,16 @@ class MainActivity:ComponentActivity(){
       Text(if(readingImage)"Reading on your phone..." else if(attachedPdfText.isNotBlank())"PDF ready: "+attachedPdfName+". Not saved unless you say save this." else if(attachedMap=="NO_TEXT_FOUND")"No text found in image" else "Image ready. Text read on phone, image will not be saved.",color=Cream,fontSize=13.sp,modifier=Modifier.weight(1f))
       LineIcon("x",Cream,Modifier.size(18.dp).clickable{attachedUri=null;attachedMap="";attachedPdfText="";attachedPdfName=""})}
      Spacer(Modifier.height(10.dp))}
-    if(showAttach){
+     if(guideSteps.isNotEmpty()&&guideIdx<guideSteps.size){
+      Row(Modifier.fillMaxWidth().padding(bottom=10.dp).clip(RoundedCornerShape(16.dp))
+       .background(Brush.horizontalGradient(listOf(Color(0xFF8B5CF6),Color(0xFF6D28D9))))
+       .clickable{showGuide=true;guideStuck=false}.padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+       Text("➤",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.width(10.dp))
+       Column(Modifier.weight(1f)){
+        Text(if(guideIdx==0)"Guide me" else "Continue guide",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)
+        Text("Step "+(guideIdx+1)+" of "+guideSteps.size+" · "+guideTask,color=Color(0xFFE9E2FF),fontSize=12.sp,maxLines=1)}
+       Text("›",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
+     if(showAttach){
      Row(Modifier.fillMaxWidth().padding(bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
       Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF170C2E)).clickable{showAttach=false;imagePicker.launch("image/*")}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
        LineIcon("image",GoldLight,Modifier.size(26.dp));Spacer(Modifier.width(10.dp))
@@ -2068,6 +2094,65 @@ class MainActivity:ComponentActivity(){
  }
 
 
+
+  if(showGuide&&guideSteps.isNotEmpty()){
+   val step=guideSteps.getOrNull(guideIdx)?:""
+   val stepLink=Regex("https?://\\S+").find(step)?.value?:""
+   fun guideSave(){guidePrefs.edit().putInt("idx",guideIdx).apply()}
+   Column(Modifier.fillMaxSize().background(bg).systemBarsPadding().padding(20.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("Guide",color=fg,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+     Text("Close",color=accent,fontWeight=FontWeight.Bold,modifier=Modifier.clickable{showGuide=false}.padding(8.dp))}
+    Text(guideTask,color=muted,fontSize=14.sp,modifier=Modifier.padding(top=4.dp))
+    Text("Your phone: "+android.os.Build.MODEL+" · Android "+android.os.Build.VERSION.RELEASE,color=muted,fontSize=13.sp,modifier=Modifier.padding(top=2.dp))
+    Spacer(Modifier.height(16.dp))
+    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+     for(i in guideSteps.indices){
+      Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(if(i<=guideIdx)accent else panel))}}
+    Spacer(Modifier.height(10.dp))
+    Text("STEP "+(guideIdx+1)+" OF "+guideSteps.size,color=accent,fontSize=13.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(14.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(panel).padding(20.dp)){
+     Text(step.replace(Regex("https?://\\S+"),"").trim(),color=fg,fontSize=19.sp,lineHeight=27.sp)}
+    if(stepLink.isNotBlank()){
+     Spacer(Modifier.height(12.dp))
+     if(guideConfirmLink==stepLink){
+      Text("Leave Zenni and open this link, Administrator?",color=fg,fontSize=15.sp)
+      Spacer(Modifier.height(8.dp))
+      Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+       Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(accent).clickable{
+         guideConfirmLink="";try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(stepLink)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}catch(e:Exception){Toast.makeText(ctx,"That link would not open.",Toast.LENGTH_SHORT).show()}
+        }.padding(vertical=13.dp),contentAlignment=Alignment.Center){Text("Yes, open it",color=Color.White,fontWeight=FontWeight.Bold)}
+       Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(panel).clickable{guideConfirmLink=""}.padding(vertical=13.dp),contentAlignment=Alignment.Center){
+        Text("No, stay",color=fg,fontWeight=FontWeight.Bold)}}}
+     } else {
+      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).clickable{guideConfirmLink=stepLink}.padding(vertical=13.dp),contentAlignment=Alignment.Center){
+       Text("Open the link for this step",color=accent,fontWeight=FontWeight.Bold)}}
+    if(guideStuck){
+     Spacer(Modifier.height(14.dp))
+     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF241447)).padding(16.dp)){
+      Column{
+       Text("Simpler, Administrator:",color=accent,fontWeight=FontWeight.Bold,fontSize=15.sp)
+       Text(step.substringBefore(". ")+". Do only that, then look at your screen.",color=fg,fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
+       Text("If your screen looks different, close this and tell me what you see, or send a screenshot. I will adjust the step instead of repeating it.",color=muted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=8.dp))}}}
+    Spacer(Modifier.weight(1f))
+    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).clickable{guideStuck=!guideStuck}.padding(vertical=15.dp),contentAlignment=Alignment.Center){
+      Text("Stuck",color=fg,fontWeight=FontWeight.Bold)}
+     Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).clickable{
+       if(guideIdx<guideSteps.lastIndex){guideIdx++;guideStuck=false;guideSave()}
+      }.padding(vertical=15.dp),contentAlignment=Alignment.Center){
+      Text("Skip",color=fg,fontWeight=FontWeight.Bold)}
+     Box(Modifier.weight(1.4f).clip(RoundedCornerShape(16.dp)).background(accent).clickable{
+       if(guideIdx>=guideSteps.lastIndex){
+        guideSteps=emptyList();guideIdx=0;guideTask="";showGuide=false
+        guidePrefs.edit().clear().apply()
+        chat.msgs.add(Msg("Guide finished, Administrator. Every step done. If something still does not work, tell me what your screen shows and I will check that part.",false))
+       } else {guideIdx++;guideStuck=false;guideSave()}
+      }.padding(vertical=15.dp),contentAlignment=Alignment.Center){
+      Text(if(guideIdx>=guideSteps.lastIndex)"Finish" else "Done, next",color=Color.White,fontWeight=FontWeight.Bold)}}
+   }
+  }
   if(showGames){
    val gprefs=ctx.getSharedPreferences("zenni_games",Context.MODE_PRIVATE)
    var board by remember{mutableStateOf(List(9){""})}
