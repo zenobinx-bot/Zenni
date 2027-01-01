@@ -591,8 +591,8 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
    if(picked.size>=4)break}
   steps.add("Summarising|I broke every result into sentences, threw out playlist junk, links and non-English lines, scored the fact sentences, removed repeats, and kept "+picked.size+" for my own summary.")
   fun polish(tIn:String):String{
-   var t=tIn.replace(Regex("\([^)]*\)")," ")
-    .replace(Regex("\s+")," ").replace(" ,",",").replace(" .",".")
+   var t=tIn.replace(Regex("\\([^)]*\\)")," ")
+    .replace(Regex("\\s+")," ").replace(" ,",",").replace(" .",".")
     .replace("Youtube","YouTube").replace("well-known","well known")
     .trim().trim(',',';')
    t=t.replaceFirstChar{it.uppercase()}
