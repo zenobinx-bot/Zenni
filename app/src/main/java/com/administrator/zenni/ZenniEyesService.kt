@@ -1,26 +1,166 @@
 package com.administrator.zenni
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.graphics.Rect
+import android.view.Gravity
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 
 class ZenniEyesService:AccessibilityService(){
  private var lastSave=0L
+ private var bubble:LinearLayout?=null
+ private var status:TextView?=null
+ private var saveAllowed=true
+ private var huntTopic=""
+ private val handler=Handler(Looper.getMainLooper())
+
+ private fun toast(msg:String){try{Toast.makeText(this,msg,Toast.LENGTH_SHORT).show()}catch(e:Exception){}}
+ private fun setStatus(msg:String){try{status?.text=msg}catch(e:Exception){}}
+
+ private fun showBubble(){
+  if(bubble!=null)return
+  try{
+   val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager
+   val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.parseColor("#2A1454"));setPadding(18,14,18,14)}
+   val title=TextView(this).apply{text="Zenni · Grok hunt";setTextColor(Color.WHITE);textSize=13f}
+   status=TextView(this).apply{text="Watching Grok…";setTextColor(Color.parseColor("#D9C7FF"));textSize=11f}
+   val scrollBtn=Button(this).apply{text="Scroll + Save";setOnClickListener{captureThenScroll()}}
+   val stopBtn=Button(this).apply{text="Stop + Return";setOnClickListener{finishHunt()}}
+   box.addView(title);box.addView(status);box.addView(scrollBtn);box.addView(stopBtn)
+   val type=if(Build.VERSION.SDK_INT>=26)WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+   val lp=WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,
+    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
+   lp.gravity=Gravity.END or Gravity.CENTER_VERTICAL;lp.x=8
+   wm.addView(box,lp);bubble=box
+  }catch(e:Exception){toast("Zenni bubble could not float, Administrator.")}
+ }
+ private fun hideBubble(){
+  try{val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager;bubble?.let{wm.removeView(it)}}catch(e:Exception){}
+  bubble=null;status=null
+ }
+
+ private fun collectText():String{
+  val root=rootInActiveWindow?:return ""
+  val lines=mutableListOf<String>();val seen=mutableSetOf<String>()
+  val junk=setOf("grok","ask anything","send","home","search","notifications","messages","premium","subscribe","sign in","log in","new chat","history","share","copy","like","dislike","regenerate")
+  fun walk(n:AccessibilityNodeInfo?,depth:Int){
+   if(n==null||depth>18)return
+   val t=(n.text?.toString()?: "").trim()
+   if(t.length>=3&&t.lowercase() !in junk&&!n.isEditable){
+    for(part in t.lines()){val p=part.trim();if(p.length>=3&&seen.add(p.lowercase()))lines.add(p)}
+   }
+   for(i in 0 until n.childCount)walk(n.getChild(i),depth+1)
+  }
+  walk(root,0)
+  return lines.joinToString("\n")
+ }
+ private fun captureNow():Int{
+  val text=collectText()
+  if(text.isBlank()){setStatus("I see no readable text yet.");return 0}
+  val existing=GrokHunt.capture.lines().map{it.trim().lowercase()}.toSet()
+  val fresh=text.lines().filter{it.trim().lowercase() !in existing}
+  if(fresh.isNotEmpty()){
+   GrokHunt.capture=(GrokHunt.capture+"\n"+fresh.joinToString("\n")).trim()
+  }
+  GrokHunt.screens++
+  if(saveAllowed){
+   getSharedPreferences("zenni_grok",Context.MODE_PRIVATE).edit()
+    .putString("topic",huntTopic).putString("capture",GrokHunt.capture.take(30000))
+    .putLong("time",System.currentTimeMillis()).apply()
+   if(Build.VERSION.SDK_INT>=28)performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+  }
+  setStatus("Saved screen "+GrokHunt.screens+" · "+fresh.size+" new lines")
+  return fresh.size
+ }
+ private fun captureThenScroll(){
+  captureNow()
+  handler.postDelayed({
+   try{
+    val w=resources.displayMetrics.widthPixels.toFloat()
+    val h=resources.displayMetrics.heightPixels.toFloat()
+    val path=Path().apply{moveTo(w*0.5f,h*0.72f);lineTo(w*0.5f,h*0.38f)}
+    val gesture=GestureDescription.Builder()
+     .addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
+    dispatchGesture(gesture,null,null)
+    handler.postDelayed({captureNow()},1400)
+   }catch(e:Exception){setStatus("Scroll failed. Swipe yourself, then tap again.")}
+  },500)
+ }
+ private fun finishHunt(){
+  captureNow();GrokHunt.active=false;hideBubble()
+  toast("Grok hunt saved, Administrator.")
+  try{
+   val i=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+   startActivity(i)
+  }catch(e:Exception){}
+ }
+
+ private fun findEditable(n:AccessibilityNodeInfo?,depth:Int=0):AccessibilityNodeInfo?{
+  if(n==null||depth>18)return null
+  if(n.isEditable||(n.className?.toString()?:"").contains("EditText"))return n
+  for(i in 0 until n.childCount){val f=findEditable(n.getChild(i),depth+1);if(f!=null)return f}
+  return null
+ }
+ private fun findSend(n:AccessibilityNodeInfo?,depth:Int=0):AccessibilityNodeInfo?{
+  if(n==null||depth>18)return null
+  val label=((n.text?.toString()?:"")+" "+(n.contentDescription?.toString()?:"")).lowercase()
+  if(n.isClickable&&(label.contains("send")||label.contains("submit")))return n
+  for(i in 0 until n.childCount){val f=findSend(n.getChild(i),depth+1);if(f!=null)return f}
+  return null
+ }
+ private fun typeIntoGrok(prompt:String,attempt:Int){
+  try{
+   val root=rootInActiveWindow
+   val box=findEditable(root)
+   if(box==null){
+    if(attempt<5)handler.postDelayed({typeIntoGrok(prompt,attempt+1)},1200)
+    else{setStatus("I cannot find Grok's text box. Tap it and paste.");toast("Tap Grok's text box, Administrator. I could not find it.")}
+    return
+   }
+   box.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+   val args=Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,prompt)}
+   val ok=box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)
+   if(!ok){setStatus("Typing refused. Long-press and paste.");return}
+   handler.postDelayed({
+    val send=findSend(rootInActiveWindow)
+    if(send!=null){send.performAction(AccessibilityNodeInfo.ACTION_CLICK);setStatus("Sent. Watching Grok answer…")}
+    else setStatus("Prompt typed. Tap send yourself, Administrator.")
+   },700)
+  }catch(e:Exception){setStatus("Typing failed. Tap the box yourself.")}
+ }
+
  private val cmdReceiver=object:BroadcastReceiver(){
   override fun onReceive(c:Context,i:Intent){
    when(i.getStringExtra("cmd")){
     "screenshot"->if(Build.VERSION.SDK_INT>=28)performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
     "home"->performGlobalAction(GLOBAL_ACTION_HOME)
     "back"->performGlobalAction(GLOBAL_ACTION_BACK)
+    "grok_start"->{
+     huntTopic=i.getStringExtra("topic")?:""
+     saveAllowed=i.getBooleanExtra("save",true)
+     GrokHunt.topic=huntTopic;GrokHunt.capture="";GrokHunt.screens=0;GrokHunt.active=true
+     showBubble();setStatus("Finding Grok's text box…")
+     handler.postDelayed({typeIntoGrok(i.getStringExtra("prompt")?:"",0)},900)
+    }
+    "grok_stop"->finishHunt()
     "clear_recents"->{performGlobalAction(GLOBAL_ACTION_RECENTS)
-     Handler(Looper.getMainLooper()).postDelayed({
+     handler.postDelayed({
       try{val root=rootInActiveWindow
        fun find(n:AccessibilityNodeInfo?):AccessibilityNodeInfo?{
         if(n==null)return null
@@ -42,7 +182,7 @@ class ZenniEyesService:AccessibilityService(){
    if(Build.VERSION.SDK_INT>=33)registerReceiver(cmdReceiver,f,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(cmdReceiver,f)
   }catch(e:Exception){}
  }
- override fun onDestroy(){try{unregisterReceiver(cmdReceiver)}catch(e:Exception){};super.onDestroy()}
+ override fun onDestroy(){hideBubble();try{unregisterReceiver(cmdReceiver)}catch(e:Exception){};super.onDestroy()}
  override fun onAccessibilityEvent(event:AccessibilityEvent?){
   val now=System.currentTimeMillis(); if(now-lastSave<1200)return; lastSave=now
   try{

@@ -73,6 +73,7 @@ data class Msg(val text:String,val user:Boolean,val pastedWords:Int=0,val deep:B
 data class Reminder(val text:String,val at:Long)
 object BrainLog{var steps=mutableListOf<String>()}
 object ZenniState{var foreground=false;var pausedAt=0L;var resumedAt=0L}
+object GrokHunt{var incognito=false;var topic="";var capture="";var screens=0;var active=false}
 
 fun zenniAgeYears():Int{val c=Calendar.getInstance();var a=c.get(Calendar.YEAR)-2022;val m=c.get(Calendar.MONTH);val d=c.get(Calendar.DAY_OF_MONTH);if(m<1||(m==1&&d<22))a--;return a}
 fun awakeStart(ctx:Context):Long{val p=ctx.getSharedPreferences("zenni_identity",Context.MODE_PRIVATE);var t=p.getLong("awake_since",0L);if(t==0L){t=System.currentTimeMillis();p.edit().putLong("awake_since",t).apply()};return t}
@@ -466,6 +467,44 @@ suspend fun cachePictures(ctx:Context,chatId:Int,urls:List<String>):List<String>
    out.add(f.absolutePath+"|"+expiry)
   }catch(e:Exception){}}
  out}}
+
+
+data class PicIntent(val kind:String,val subject:String)
+fun detectPicIntent(tIn:String,contextSubject:String):PicIntent{
+ val t=fixTypos(tIn).lowercase().trim().trim('.','!','?')
+ // outside this system: generation and analysis
+ if(listOf("draw","generate","create an image","make an image","edit this","edit the","what is in this","what's in this","describe this picture","describe this image","analyse this","analyze this").any{t.contains(it)})
+  return PicIntent("none","")
+ fun cleanSubject(raw:String):String{
+  var x=raw
+  val drop=listOf("show me","let me see","can i see","could i see","i want to see","i wanna see","find","search for","search","look for","get me","give me","bring","pictures of","picture of","images of","image of","photos of","photo of","pics of","pic of","pictures","picture","images","image","photos","photo","pics","pic","some","any","a few","examples of","example of","examples","example","please","online","on the internet","of","the","a","an")
+  var changed=true
+  while(changed){changed=false
+   for(d in drop){if(x==d){x="";changed=true}
+    else if(x.startsWith(d+" ")){x=x.removePrefix(d).trim();changed=true}
+    else if(x.endsWith(" "+d)){x=x.removeSuffix(d).trim();changed=true}}}
+  return x.trim()}
+ val pronouns=setOf("some","any","it","them","that","this","those","these","examples","example","one","more","")
+ // what does X look like / what X looks like
+ Regex("what does (.+?) look like").find(t)?.let{
+  val subj=cleanSubject(it.groupValues[1])
+  if(subj !in pronouns)return PicIntent("clear",subj)}
+ Regex("(.+?) looks like what").find(t)?.let{
+  val subj=cleanSubject(it.groupValues[1])
+  if(subj !in pronouns)return PicIntent("clear",subj)}
+ val picNoun=Regex("\\b(pics|pic|pictures|picture|images|image|photos|photo)\\b").containsMatchIn(t)
+ val seeVerb=listOf("show me","let me see","can i see","could i see","i want to see","i wanna see","see what","look like").any{t.contains(it)}
+ val findVerb=Regex("^(find|search|look for|get me)\\b").containsMatchIn(t)
+ val exampleAsk=t.contains("example")
+ if(picNoun||seeVerb||exampleAsk||(findVerb&&picNoun)){
+  val subj=cleanSubject(t)
+  if(subj !in pronouns&&subj.length>=2)return PicIntent("clear",subj)
+  if(contextSubject.isNotBlank())return PicIntent("context",contextSubject)
+  return PicIntent("unclear","")}
+ if(t in listOf("show me some","show some","some","any","more","show more","let me see","can i see")){
+  if(contextSubject.isNotBlank())return PicIntent("context",contextSubject)
+  return PicIntent("unclear","")}
+ return PicIntent("none","")}
 
 data class SearchReport(val summary:String,val steps:List<String>,val evidence:String,val images:List<String>)
 suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO){
@@ -1259,7 +1298,7 @@ fun openPkg(ctx:Context,pkg:String,label:String):String{
  if(launch==null)return "I found "+label+", Administrator, but Android will not let me open it from here."
  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
  return try{ctx.startActivity(launch);recordOpen(ctx,pkg,label);"Opening "+label+", Administrator."}catch(e:Exception){"I tried to open "+label+", Administrator, but the phone refused."}}
-val KnownApps=mapOf("whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","file manager" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","gallery" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","notes" to "","note" to "")
+val KnownApps=mapOf("grok" to "ai.x.grok","whatsapp" to "com.whatsapp","chrome" to "com.android.chrome","google chrome" to "com.android.chrome","youtube" to "com.google.android.youtube","instagram" to "com.instagram.android","facebook" to "com.facebook.katana","telegram" to "org.telegram.messenger","gmail" to "com.google.android.gm","settings" to "com.android.settings","play store" to "com.android.vending","google play" to "com.android.vending","audiomack" to "com.audiomack","spotify" to "com.spotify.music","tiktok" to "com.zhiliaoapp.musically","x" to "com.twitter.android","twitter" to "com.twitter.android","github" to "com.github.android","files" to "com.google.android.documentsui","file manager" to "com.google.android.documentsui","calculator" to "com.android.calculator2","clock" to "com.android.deskclock","photos" to "com.google.android.apps.photos","gallery" to "com.google.android.apps.photos","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","notes" to "","note" to "")
 fun resolveApp(ctx:Context,nameIn:String):PhoneApp?{
  var name=nameIn.lowercase().trim().removePrefix("my ").removePrefix("the ").removePrefix("phone's ").removePrefix("phones ").removeSuffix(" app").removeSuffix(" application").trim()
  if(name=="browser"){val apps=launchableApps(ctx);return apps.firstOrNull{it.label.contains("moe",true)}?:apps.firstOrNull{it.label.contains("browser",true)}?:PhoneApp("Chrome","com.android.chrome")}
@@ -1340,6 +1379,38 @@ fun normalizeCommand(text:String):String{
 suspend fun tryCommands(ctx:Context,rawIn:String):String?{
  var raw=normalizeCommand(rawIn.trim())
  val lowAll=raw.lowercase()
+ // GROK HUNT stage one
+ val grokAsk=Regex("(?i)^(?:please )?(?:ask grok|grok hunt|hunt grok)(?: about| for)? (.+?)(?: and save(?: it)?)?[.!?]*$").find(raw.trim())
+ if(grokAsk!=null){
+  val topic=grokAsk.groupValues[1].trim()
+  if(topic.isBlank())return "Ask Grok about what, Administrator?"
+  if(!eyesOn(ctx))return "I need my eyes on in Accessibility first, Administrator. Without them I can open Grok but I cannot type, scroll, or save."
+  val app=resolveApp(ctx,"grok")
+  if(app==null||ctx.packageManager.getLaunchIntentForPackage(app.pkg)==null)
+   return "I cannot find Grok on your phone, Administrator. Install it or rename it Grok in Apps, then ask again. I will not substitute another AI."
+  GrokHunt.topic=topic;GrokHunt.capture="";GrokHunt.screens=0;GrokHunt.active=true
+  val opened=openPkg(ctx,app.pkg,"Grok")
+  if(opened.startsWith("I "))return opened
+  delay(2600)
+  val prompt="Answer clearly about: "+topic+". Separate confirmed facts from rumours, especially anything from posts. Give sources and dates where possible. Say plainly when you are unsure."
+  ctx.sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(ctx.packageName)
+   .putExtra("cmd","grok_start").putExtra("prompt",prompt).putExtra("topic",topic)
+   .putExtra("save",!GrokHunt.incognito))
+  return "Grok hunt started, Administrator: \""+topic+"\". I opened Grok and sent my strict prompt. Watch her answer. My bubble will float at the edge: tap Scroll+Save to move and capture, or Stop+Return when finished."+(if(GrokHunt.incognito)" Incognito: nothing is saved to storage or gallery." else "")}
+ if(lowAll in listOf("what did grok say","grok report","show grok hunt","save grok hunt","grok saved")){
+  val prefs=ctx.getSharedPreferences("zenni_grok",Context.MODE_PRIVATE)
+  val topic=GrokHunt.topic.ifBlank{prefs.getString("topic","")?:""}
+  val cap=GrokHunt.capture.ifBlank{if(GrokHunt.incognito)"" else prefs.getString("capture","")?:""}
+  if(cap.isBlank())return "No Grok capture yet, Administrator. Start with: ask Grok about something and save it. Then use my bubble in Grok."
+  val clean=cap.lines().map{it.trim()}.filter{it.length>2}.distinct().joinToString("\n")
+  var savedNote=""
+  if(!GrokHunt.incognito){
+   saveKnowledge(ctx,"grok "+topic,"GROK HUNT - "+topic.uppercase()+"\nUnconfirmed until checked. Grok said:\n"+clean.take(6000))
+   val fname="grok-"+topic.lowercase().replace(Regex("[^a-z0-9]+"),"-").trim('-').take(40)+"-"+System.currentTimeMillis()+".txt"
+   if(sdWriteTest(ctx,fname,"Topic: "+topic+"\nDate: "+java.util.Date()+"\nScreens: "+GrokHunt.screens+"\n\n"+clean))
+    savedNote="\nSaved to SD warehouse and my memory as unconfirmed, Administrator."
+   else savedNote="\nSaved to my memory as unconfirmed, Administrator. SD warehouse was not reachable."}
+  return "GROK HUNT - "+topic.uppercase()+"\nScreens captured: "+GrokHunt.screens+"\n\n"+clean.take(5000)+savedNote+"\n\nTreat this as what Grok said, not proven truth. Say \"check it\" and I will verify the claims."}
  if(lowAll=="cancel"||lowAll=="cancel that")return "Cancelled, Administrator. Nothing further will run from that instruction."
  val natural=listOf(
   Regex("(?i).*(need to calculate|something to calculate|get the calculator|bring up the calculator|do some mathematics|can't find my calculator|cannot find my calculator).*") to "open calculator",
@@ -1450,7 +1521,8 @@ class MainActivity:ComponentActivity(){
  val ctxInit=LocalContext.current
  val saved=remember{loadState(ctxInit)}
  var dark by remember{mutableStateOf(saved?.dark?:true)}; var incognito by remember{mutableStateOf(false)}; var incogStart by remember{mutableStateOf(-1)}
- val bg=if(incognito)Color(0xFF000000) else if(dark)Bg else LightBg; val panel=if(incognito)Color(0xFF0D0D0D) else if(dark)Panel else LightPanel
+ GrokHunt.incognito=incognito
+  val bg=if(incognito)Color(0xFF000000) else if(dark)Bg else LightBg; val panel=if(incognito)Color(0xFF0D0D0D) else if(dark)Panel else LightPanel
  val fg=if(incognito)Color(0xFFF2F2F2) else if(dark)Cream else Color(0xFF221243)
  val muted=if(incognito)Color(0xFF9A9A9A) else if(dark)Muted else Color(0xFF5B4A8A)
  val accent=if(incognito)Color(0xFFD9D9D9) else if(dark)Gold else Color(0xFF6D28D9)
@@ -1617,12 +1689,22 @@ class MainActivity:ComponentActivity(){
     val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
     val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","how to","recipe","cook","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
+    val prevHeadline=chat.msgs.filter{!it.user}.lastOrNull()?.text?.lines()?.firstOrNull()?.trim()?:""
+    val contextSubject=lastSubject.ifBlank{
+     if(prevHeadline.isNotBlank()&&prevHeadline==prevHeadline.uppercase()&&prevHeadline.length in 2..40)prevHeadline.lowercase()
+     else chat.msgs.filter{it.user}.dropLast(1).lastOrNull()?.text?.let{cleanSearchQuery(it)}?:""}
+    val picIntent=detectPicIntent(t,contextSubject)
+    val picOnly=picIntent.kind in listOf("clear","context")&&!lowT.contains("who is")&&!lowT.contains("recipe")&&!lowT.contains("how to")
+    if(picIntent.kind!="none")steps.add("Picture intent|Classification: "+picIntent.kind+". "+when(picIntent.kind){
+     "clear"->"You want to see existing pictures of \""+picIntent.subject+"\", so I searched immediately."
+     "context"->"Your request leaned on our conversation, so \"some\" means \""+picIntent.subject+"\" from before. No need to repeat yourself."
+     else->"You want pictures, but of what is not clear and our conversation does not say. I will ask instead of guessing."})
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
     val recalled=if(!incognito&&confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
     else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
-    val own=if(confirm==null&&recalled==null&&isFact&&!isCreate)ownSearch(t) else SearchReport("",emptyList(),"",emptyList())
+    val own=if(confirm==null&&recalled==null&&(isFact||picIntent.kind in listOf("clear","context"))&&!isCreate)ownSearch(if(picOnly)picIntent.subject else t) else SearchReport("",emptyList(),"",emptyList())
      steps.addAll(own.steps)
      val web0=if(incognito)"" else if((needsDeep||pdfAskQ)&&confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
     val web=if(web0.isBlank()&&needsDeep&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
@@ -1653,7 +1735,13 @@ class MainActivity:ComponentActivity(){
      else local)
     val cleanR=rawR.replace(Regex("(?s)\\s*(Web:|Wikipedia:)\\s.*$"),"").trim().ifBlank{rawR.take(300)}
     val r=if(n>=1&&brain!=null&&!cleanR.startsWith("Again"))listOf("Again, Administrator, so here it is in my own words: ","You asked this before, so shorter this time: ","Third angle on the same thing: ","Okay, same answer, new styling: ")[minOf(n-1,3)]+cleanR.replaceFirstChar{it.lowercase()} else cleanR
-    var finalR=if(incognito&&confirm==null)own.summary else if(brain==null&&own.summary.isNotBlank()&&isFact&&!isCreate)own.summary else r
+    var finalR=when{
+     picIntent.kind=="unclear"->"Pictures of what, Administrator?"
+     picOnly&&own.images.isNotEmpty()->"Here you go, Administrator — "+picIntent.subject+"."
+     picOnly->"I hunted for pictures of "+picIntent.subject+", Administrator, but none passed my accuracy check. I would rather show none than wrong ones."
+     incognito&&confirm==null->own.summary
+     brain==null&&own.summary.isNotBlank()&&isFact&&!isCreate->own.summary
+     else->r}
     if(pdfAsk&&brain!=null){val docTitle=cleanR.lines().firstOrNull{it.isNotBlank()}?.replace("*","")?.trim()?.take(70)?:"Zenni document"
      val docBody=cleanR.lines().drop(1).joinToString("\n").trim().ifBlank{cleanR}
      val made=makeZenniPdf(ctx,docTitle,docBody)
@@ -1661,8 +1749,8 @@ class MainActivity:ComponentActivity(){
       finalR="Done, Administrator. Your PDF is ready: "+made.first+".\n\nTap Open PDF below to read it, or Share to send it. It is saved in Downloads, in the Zenni folder. I have not saved what is inside it to my memory.\nPDFURI::"+made.second}
      else{steps.add("Making the PDF|The PDF failed to write on the phone, so I gave you the arranged document in chat instead.");finalR="Administrator, the PDF file failed to write, so here is the arranged document instead:\n\n"+cleanR}}
     if(!incognito&&brain!=null&&confirm==null&&recalled==null&&!pdfAsk&&!r.startsWith("All 3 keys")){saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")}
-    if(gen==(replyGen[genChat]?:0)){val wantImg=listOf("recipe","who is","recommend","show me","picture","image","photo","best ").any{lowT.contains(it)}
-     val picUrls=if(wantImg)own.images.ifEmpty{fetchPictures(t,tavilyKey,incognito)} else emptyList()
+    if(gen==(replyGen[genChat]?:0)){val wantImg=picIntent.kind in listOf("clear","context")||listOf("recipe","who is","recommend","best ").any{lowT.contains(it)}
+     val picUrls=if(wantImg)own.images.ifEmpty{fetchPictures(if(picIntent.subject.isNotBlank())picIntent.subject else t,tavilyKey,incognito)} else emptyList()
      val webImgs=if(picUrls.isEmpty())emptyList() else if(incognito)picUrls else cachePictures(ctx,genChat,picUrls)
      if(wantImg)steps.add("Hunting pictures|Browsed like a human, only faster: searched \""+cleanSearchQuery(t)+"\", checked each picture title whole-word, kept "+webImgs.size+". "+if(incognito)"Incognito: not saved anywhere." else "Saved only for this chat, auto-deleted after 24 hours.")
      if(finalR.isBlank())finalR=if(wantImg)"Here you go, Administrator." else "Done, Administrator."
