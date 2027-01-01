@@ -2983,9 +2983,9 @@ class ZenniOrbService:android.app.Service(){
     val kp=getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)
     val web=kotlinx.coroutines.runBlocking{webSearch(t,kp.getString("tavily","")?:"")}
     searched=web.isNotBlank()
-    if(searched){imgUrls=try{tavilyImages(t,kp.getString("tavily","")?:"")}catch(e:Exception){emptyList()}
-     if(imgUrls.size<6)imgUrls=(imgUrls+try{ddgImages(t)}catch(e:Exception){emptyList()}).distinct()
-     if(imgUrls.size<6)imgUrls=(imgUrls+try{openverseImages(t)}catch(e:Exception){emptyList()}).distinct()
+    if(searched){imgUrls=try{kotlinx.coroutines.runBlocking{tavilyImages(t,kp.getString("tavily","")?:"")}}catch(e:Exception){emptyList()}
+     if(imgUrls.size<6)imgUrls=(imgUrls+try{kotlinx.coroutines.runBlocking{ddgImages(t)}}catch(e:Exception){emptyList()}).distinct()
+     if(imgUrls.size<6)imgUrls=(imgUrls+try{kotlinx.coroutines.runBlocking{openverseImages(t)}}catch(e:Exception){emptyList()}).distinct()
      imgUrls=imgUrls.take(6)}
     out=kotlinx.coroutines.runBlocking{deepBrain(kp.getString("groq","")?:"",kp.getString("openrouter","")?:"",kp.getString("cloudflare","")?:"",
       "48d3dbd9171bc63ab98f109b307c8dc0",kp.getString("gemini","")?:"",emptyList(),
