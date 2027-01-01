@@ -467,7 +467,7 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
   if(words.isNotEmpty()&&words.all{wholeWord(title,it)}){sc+=5;why.add("all words in title +5")}
   if(source=="Wikipedia"){sc+=4;why.add("Wikipedia trust +4")}
   if(nameLike){val cand=candidate(title).lowercase();val target=q.lowercase()
-   if(cand==target){sc+=20;why.add("EXACT name +20")}
+   if(cand.replace(" ","")==target.replace(" ","")){sc+=20;why.add("EXACT name +20")}
    else if(cand.startsWith(target+" ")){sc+=10;why.add("name starts with $target +10")}
    else if(wholeWord(cand,target)){sc+=6;why.add("name contains $target +6")}}
   return sc to why.joinToString(", ")}
@@ -510,13 +510,17 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
   val (base,why)=scoreParts(r.title,r.snip,r.source)
   val f=freq[candidate(r.title)]?:1
   steps.add("Points "+(i+1)+" of "+ranked.size+"|"+r.score+" points — "+r.title.take(70)+" ("+r.source+")"+(if(why.isNotBlank())". Why: "+why else "")+(if(f>1)". Appeared "+f+" times, frequency bonus +"+((f-1)*4) else ""))}
- val exact=if(nameLike)ranked.firstOrNull{candidate(it.title).equals(q,true)} else null
+ val exact=if(nameLike)ranked.firstOrNull{candidate(it.title).replace(" ","").equals(q.replace(" ",""),true)} else null
  val mostFreq=freq.entries.filter{it.key.lowercase()!=q.lowercase()}.maxByOrNull{it.value}
  if(nameLike){
   if(exact!=null)steps.add("Name check|I looked for someone called just \""+q+"\" first, and I found the exact one. That wins over every longer name.")
   else steps.add("Name check|No one called just \""+q+"\" appeared. So I looked at names containing it"+(if(mostFreq!=null&&mostFreq.value>1)", and \""+mostFreq.key+"\" appeared most ("+mostFreq.value+" times), so that is my main suspect." else ", and went with the highest points."))}
- val doorImgs=fetchPictures(q,"",true)
- steps.add("PLACE:DuckDuckGo Images|I entered the images side and checked each picture title whole-word. Kept "+doorImgs.size+" picture(s) for the end of my summary.")
+ val resolved=exact?.let{candidate(it.title)}?:mostFreq?.takeIf{it.value>1}?.key?:ranked.firstOrNull()?.let{candidate(it.title)}?:q
+ val allSnip=ranked.joinToString(" "){it.snip}.lowercase()
+ val contextWord=listOf("singer","utaite","artist","actor","actress","rapper","footballer","writer","author","anime","recipe","food").firstOrNull{allSnip.contains(it)}?.let{if(it=="utaite")"singer" else it}?:""
+ val picQuery=(resolved+" "+contextWord).trim()
+ val doorImgs=fetchPictures(picQuery,"",true)
+ steps.add("PLACE:DuckDuckGo Images|I entered the images side and searched \""+picQuery+"\" — the resolved subject, not your raw words, so lookalike meanings cannot sneak in. Kept "+doorImgs.size+" picture(s) for the end of my summary.")
  // arranged summary in own words
  val out=StringBuilder()
  if(ranked.isEmpty()){
@@ -524,17 +528,45 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
   out.append("Data may be off, or every door refused me. Check my thinking to see exactly where I went.")
  }else{
   val top=ranked[0]
-  out.append(q.uppercase()).append("\n\n")
-  if(nameLike&&exact!=null)out.append("I found the exact one you meant, Administrator: **").append(candidate(exact.title)).append("**.\n\n")
-  else if(nameLike&&mostFreq!=null&&mostFreq.value>1)out.append("Nobody called just **").append(q).append("** appeared, Administrator. The name that kept appearing across my searches is **").append(mostFreq.key).append("** (").append(mostFreq.value).append(" times), so that is who I am going with.\n\n")
-  else out.append("After comparing all my searches, Administrator, this is the strongest result: **").append(candidate(top.title)).append("**.\n\n")
-  out.append("WHAT I FOUND\n")
-  val seen=mutableSetOf<String>()
-  for(r in ranked.take(4)){
-   val sn=r.snip.replace(Regex("\\s+")," ").trim()
-   if(sn.length<25)continue
-   val key=sn.take(60).lowercase();if(key in seen)continue;seen.add(key)
-   out.append("• ").append(sn.take(260)).append("\n")}
+  out.append(resolved.uppercase()).append("\n\n")
+  if(nameLike&&exact!=null)out.append("That is **").append(resolved).append("**, Administrator — the exact name you meant")
+   .append(if(q.contains(" ")&&!resolved.contains(" "))", just written joined together" else "").append(".\n\n")
+  else if(nameLike&&mostFreq!=null&&mostFreq.value>1)out.append("Nobody called just **").append(q).append("** appeared, Administrator. The name that kept appearing across my searches is **").append(resolved).append("** (").append(mostFreq.value).append(" times), so that is who I am going with.\n\n")
+  else out.append("After comparing all my searches, Administrator, this is the strongest result: **").append(resolved).append("**.\n\n")
+  // sentence-level summary brain
+  val junk=listOf("playlist","views","streaming","subscribe","http","www.","click","sign up","log in","cookie","advertisement")
+  val factWords=listOf("is a","is an","known for","well-known","since","signed","first","born","singer","artist","actor","actress","rapper","released","debut","member","from","pronounced","active")
+  val sentences=mutableListOf<Pair<Int,String>>()
+  for(r in ranked){
+   val clean=r.snip.replace(Regex("https?://\\S+"),"").replace(Regex("\\s+")," ").trim()
+   for(rawSent in clean.split(Regex("(?<=[.!?])\\s+"))){
+    val sent=rawSent.trim().trim('•','-',' ')
+    if(sent.length !in 35..280)continue
+    val low=sent.lowercase()
+    if(junk.any{low.contains(it)})continue
+    val letters=sent.filter{it.isLetter()}
+    if(letters.isEmpty())continue
+    val asciiRatio=letters.count{it.code<128}.toFloat()/letters.length
+    if(asciiRatio<0.85f)continue
+    var sc=r.score
+    for(w in factWords)if(low.contains(w))sc+=4
+    if(low.replace(" ","").contains(resolved.lowercase().replace(" ","")))sc+=6
+    if(Regex("\\b(19|20)\\d{2}\\b").containsMatchIn(sent))sc+=3
+    if(sent.contains("..."))sc-=4
+    sentences.add(sc to sent)}}
+  val picked=mutableListOf<String>()
+  for((sc,sent) in sentences.sortedByDescending{it.first}){
+   val wordsSet=sent.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>3}.toSet()
+   val overlap=picked.any{p->val pw=p.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>3}.toSet()
+    pw.isNotEmpty()&&wordsSet.intersect(pw).size.toFloat()/minOf(wordsSet.size,pw.size)>0.55f}
+   if(!overlap)picked.add(sent)
+   if(picked.size>=4)break}
+  steps.add("Summarising|I broke every result into sentences, threw out playlist junk, links and non-English lines, scored the fact sentences, removed repeats, and kept "+picked.size+" for my own summary.")
+  if(picked.isNotEmpty()){
+   out.append("IN SHORT\n").append(picked[0]).append("\n")
+   if(picked.size>1){out.append("\nKEY POINTS\n")
+    for(p in picked.drop(1))out.append("• ").append(p).append("\n")}}
+  else out.append("The results confirmed the name, Administrator, but gave me no clean English facts to summarise. Check my thinking for the scoreboard.\n")
   out.append("\nWHERE IT CAME FROM\n")
   for(r in ranked.take(3))out.append("• ").append(r.source).append(": ").append(r.title.take(80)).append("\n")
  }
@@ -1254,6 +1286,8 @@ val ProtectedWords=setOf("rice","price","form","from","read","live","cat","dog",
 fun fixTypos(text:String):String{
  return text.split(Regex("(?<=\\s)|(?=\\s)")).joinToString(""){w->
   val core=w.trim().trim('.',',','!','?').lowercase()
+   val manualFix=mapOf("jellow" to "jello","jelow" to "jello","recieve" to "receive","adress" to "address","seperate" to "separate","occured" to "occurred","untill" to "until","wich" to "which","thier" to "their","freind" to "friend","libary" to "library","goverment" to "government","enviroment" to "environment","knowlege" to "knowledge","langage" to "language","writting" to "writing","comming" to "coming","finaly" to "finally","realy" to "really","veryy" to "very")
+   if(manualFix.containsKey(core))return@joinToString w.replace(Regex("(?i)"+Regex.escape(core)),manualFix[core]!!)
    if(core in ProtectedWords||core in TypoBase)return@joinToString w
   val fixed=TypoLib[core]
   if(fixed==null||core.length<3)w else w.replace(Regex("(?i)"+Regex.escape(core)),fixed)}}
@@ -1588,9 +1622,10 @@ class MainActivity:ComponentActivity(){
      else{steps.add("Making the PDF|The PDF failed to write on the phone, so I gave you the arranged document in chat instead.");finalR="Administrator, the PDF file failed to write, so here is the arranged document instead:\n\n"+cleanR}}
     if(!incognito&&brain!=null&&confirm==null&&recalled==null&&!pdfAsk&&!r.startsWith("All 3 keys")){saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")}
     if(gen==(replyGen[genChat]?:0)){val wantImg=listOf("recipe","who is","recommend","show me","picture","image","photo","best ").any{lowT.contains(it)}
-     val picUrls=if(wantImg)fetchPictures(t,tavilyKey,incognito) else emptyList()
+     val picUrls=if(wantImg)own.images.ifEmpty{fetchPictures(t,tavilyKey,incognito)} else emptyList()
      val webImgs=if(picUrls.isEmpty())emptyList() else if(incognito)picUrls else cachePictures(ctx,genChat,picUrls)
      if(wantImg)steps.add("Hunting pictures|Browsed like a human, only faster: searched \""+cleanSearchQuery(t)+"\", checked each picture title whole-word, kept "+webImgs.size+". "+if(incognito)"Incognito: not saved anywhere." else "Saved only for this chat, auto-deleted after 24 hours.")
+     if(finalR.isBlank())finalR=if(wantImg)"Here you go, Administrator." else "Done, Administrator."
      chat.msgs.add(Msg(finalR,false,deep=brain!=null&&confirm==null,steps=steps.joinToString("\n"),webImages=webImgs.joinToString("\n")));if(voiceOn||repeatAsk)ZenniVoice.speak(if(repeatAsk)r else finalR.substringBefore("\nPDFURI::"))};pending--;pendingChats.remove(genChat);delay(40);if(chat.msgs.isNotEmpty())listState.scrollToItem(chat.msgs.lastIndex,100000)}
  }
  sendRef.value={send(it)}
