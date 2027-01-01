@@ -49,5 +49,16 @@
             </intent-filter>
         </service>
             <service android:name=".ZenniOrbService" android:exported="false" android:foregroundServiceType="microphone" />
+            <service android:name=".ZenniAssistService" android:exported="true"
+            android:label="Zenni" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/zenni_assist" />
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+        </service>
+        <service android:name=".ZenniAssistSessionService" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".ZenniRecognitionService" android:exported="true" android:label="Zenni">
+            <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
+            <meta-data android:name="android.speech" android:resource="@xml/zenni_recognition" />
+        </service>
     </application>
 </manifest>
