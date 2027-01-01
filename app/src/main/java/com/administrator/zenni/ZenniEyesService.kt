@@ -21,6 +21,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.view.View
 
 class ZenniEyesService:AccessibilityService(){
  private var lastSave=0L
@@ -29,6 +32,56 @@ class ZenniEyesService:AccessibilityService(){
  private var saveAllowed=true
  private var huntTopic=""
  private val handler=Handler(Looper.getMainLooper())
+ private var pulseView:View?=null
+ private var pulseOn=false
+ private var autoRunning=false
+ private var lastTextLen=0
+ private var stablePolls=0
+ private var noNewScrolls=0
+ private var autoScrolls=0
+
+ private inner class EdgePulseView(c:Context):View(c){
+  private val paint=Paint().apply{style=Paint.Style.STROKE;color=Color.parseColor("#8B5CF6");strokeWidth=14f;isAntiAlias=true}
+  override fun onDraw(canvas:Canvas){
+   super.onDraw(canvas)
+   val inset=10f
+   canvas.drawRoundRect(inset,inset,width-inset,height-inset,48f,48f,paint)
+  }
+ }
+ private fun showPulse(durationMs:Long=1100){
+  try{
+   if(pulseView==null){
+    val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val v=EdgePulseView(this)
+    val type=if(Build.VERSION.SDK_INT>=26)WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+    val lp=WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,type,
+     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT)
+    wm.addView(v,lp);pulseView=v
+   }
+   pulseOn=true
+   val start=System.currentTimeMillis()
+   val anim=object:Runnable{override fun run(){
+    val v=pulseView?:return
+    val elapsed=System.currentTimeMillis()-start
+    if(!pulseOn||elapsed>durationMs){hidePulse();return}
+    val phase=(elapsed%700)/700f
+    v.alpha=0.25f+0.75f*kotlin.math.abs(kotlin.math.sin(phase*Math.PI)).toFloat()
+    v.invalidate()
+    handler.postDelayed(this,40)
+   }}
+   handler.post(anim)
+  }catch(e:Exception){}
+ }
+ private fun hidePulse(){
+  pulseOn=false
+  try{val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager;pulseView?.let{wm.removeView(it)}}catch(e:Exception){}
+  pulseView=null
+ }
+ private fun topicHits():Int{
+  val words=huntTopic.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>3}
+  if(words.isEmpty())return 0
+  return GrokHunt.capture.lines().count{line->words.any{line.lowercase().contains(it)}}
+ }
 
  private fun toast(msg:String){try{Toast.makeText(this,msg,Toast.LENGTH_SHORT).show()}catch(e:Exception){}}
  private fun setStatus(msg:String){try{status?.text=msg}catch(e:Exception){}}
@@ -40,7 +93,7 @@ class ZenniEyesService:AccessibilityService(){
    val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.parseColor("#2A1454"));setPadding(18,14,18,14)}
    val title=TextView(this).apply{text="Zenni · Grok hunt";setTextColor(Color.WHITE);textSize=13f}
    status=TextView(this).apply{text="Watching Grok…";setTextColor(Color.parseColor("#D9C7FF"));textSize=11f}
-   val scrollBtn=Button(this).apply{text="Scroll + Save";setOnClickListener{captureThenScroll()}}
+   val scrollBtn=Button(this).apply{text="Auto Scroll";setOnClickListener{startAutoHunt()}}
    val stopBtn=Button(this).apply{text="Stop + Return";setOnClickListener{finishHunt()}}
    box.addView(title);box.addView(status);box.addView(scrollBtn);box.addView(stopBtn)
    val type=if(Build.VERSION.SDK_INT>=26)WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
@@ -83,12 +136,54 @@ class ZenniEyesService:AccessibilityService(){
    getSharedPreferences("zenni_grok",Context.MODE_PRIVATE).edit()
     .putString("topic",huntTopic).putString("capture",GrokHunt.capture.take(30000))
     .putLong("time",System.currentTimeMillis()).apply()
-   if(Build.VERSION.SDK_INT>=28)performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
   }
-  setStatus("Saved screen "+GrokHunt.screens+" · "+fresh.size+" new lines")
+  setStatus("Captured screen "+GrokHunt.screens+" · "+fresh.size+" new lines · "+topicHits()+" about your topic")
   return fresh.size
  }
+ private fun startAutoHunt(){
+  if(autoRunning)return
+  autoRunning=true;lastTextLen=0;stablePolls=0;noNewScrolls=0;autoScrolls=0
+  setStatus("Waiting for Grok to finish…")
+  handler.postDelayed({pollAnswer()},2500)
+ }
+ private fun pollAnswer(){
+  if(!autoRunning)return
+  val len=collectText().length
+  if(len>lastTextLen+20){lastTextLen=len;stablePolls=0;setStatus("Grok is still writing…")}
+  else stablePolls++
+  if(stablePolls<2){handler.postDelayed({pollAnswer()},2000);return}
+  setStatus("Answer settled. Hunting by myself…")
+  autoScrollStep()
+ }
+ private fun autoScrollStep(){
+  if(!autoRunning)return
+  val before=GrokHunt.capture.lines().size
+  captureNow()
+  val gained=GrokHunt.capture.lines().size-before
+  if(autoScrolls>0&&gained==0)noNewScrolls++ else noNewScrolls=0
+  if(noNewScrolls>=2||autoScrolls>=15){
+   autoRunning=false
+   setStatus("Hunt done · "+GrokHunt.screens+" screens · "+topicHits()+" lines about your topic")
+   toast("Grok hunt done, Administrator.")
+   handler.postDelayed({finishHunt()},1600)
+   return
+  }
+  autoScrolls++
+  showPulse(1000)
+  handler.postDelayed({
+   try{
+    val w=resources.displayMetrics.widthPixels.toFloat()
+    val h=resources.displayMetrics.heightPixels.toFloat()
+    val path=Path().apply{moveTo(w*0.5f,h*0.72f);lineTo(w*0.5f,h*0.38f)}
+    val gesture=GestureDescription.Builder()
+     .addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
+    dispatchGesture(gesture,null,null)
+   }catch(e:Exception){}
+   handler.postDelayed({autoScrollStep()},1700)
+  },350)
+ }
  private fun captureThenScroll(){
+  showPulse(1000)
   captureNow()
   handler.postDelayed({
    try{
@@ -103,6 +198,7 @@ class ZenniEyesService:AccessibilityService(){
   },500)
  }
  private fun finishHunt(){
+  autoRunning=false;hidePulse()
   captureNow();GrokHunt.active=false;hideBubble()
   toast("Grok hunt saved, Administrator.")
   try{
@@ -144,7 +240,7 @@ class ZenniEyesService:AccessibilityService(){
   try{
    val root=rootInActiveWindow
    val labelled=findSend(root)
-   if(labelled!=null&&clickNode(labelled)){setStatus("Sent. Watching Grok answer…");return}
+   if(labelled!=null){showPulse(900);if(clickNode(labelled)){setStatus("Sent. Watching Grok answer…");startAutoHunt();return}}
    val box=findEditable(root)
    val boxRect=Rect();box?.getBoundsInScreen(boxRect)
    val w=resources.displayMetrics.widthPixels
@@ -173,9 +269,9 @@ class ZenniEyesService:AccessibilityService(){
    val best=sorted.firstOrNull()
    if(best!=null){
     val r=best.second
-    if(clickNode(best.first)){setStatus("Sent by position. Watching Grok…");return}
+    showPulse(900);if(clickNode(best.first)){setStatus("Sent by position. Watching Grok…");startAutoHunt();return}
     tapAt(r.centerX().toFloat(),r.centerY().toFloat())
-    setStatus("Tapped send spot. Watching Grok…");return
+    setStatus("Tapped send spot. Watching Grok…");startAutoHunt();return
    }
    if(attempt<5){
     setStatus("Hunting send button… try "+(attempt+1))
@@ -183,8 +279,8 @@ class ZenniEyesService:AccessibilityService(){
    }else{
     // last resort: tap far right of the input row
     if(box!=null&&boxRect.width()>0){
-     tapAt(w*0.93f,boxRect.centerY().toFloat())
-     setStatus("Tapped input-row end. If Grok did not send, tap send yourself.")
+     showPulse(900);tapAt(w*0.93f,boxRect.centerY().toFloat())
+     setStatus("Tapped input-row end. Hunting if it sent…");startAutoHunt()
     }else setStatus("Send button not found. Tap send yourself, Administrator.")
    }
   }catch(e:Exception){
@@ -246,7 +342,7 @@ class ZenniEyesService:AccessibilityService(){
    if(Build.VERSION.SDK_INT>=33)registerReceiver(cmdReceiver,f,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(cmdReceiver,f)
   }catch(e:Exception){}
  }
- override fun onDestroy(){hideBubble();try{unregisterReceiver(cmdReceiver)}catch(e:Exception){};super.onDestroy()}
+ override fun onDestroy(){autoRunning=false;hidePulse();hideBubble();try{unregisterReceiver(cmdReceiver)}catch(e:Exception){};super.onDestroy()}
  override fun onAccessibilityEvent(event:AccessibilityEvent?){
   val now=System.currentTimeMillis(); if(now-lastSave<1200)return; lastSave=now
   try{
