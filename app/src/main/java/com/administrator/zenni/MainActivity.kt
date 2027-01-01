@@ -1642,7 +1642,7 @@ class MainActivity:ComponentActivity(){
   try{listening=true;recognizer.startListening(intent)}catch(e:Exception){listening=false;Toast.makeText(ctx,"Mic could not start",Toast.LENGTH_SHORT).show()}
  }
  LaunchedEffect(Unit){withContext(Dispatchers.IO){cleanupTempPics(ctxInit)}}
-  LaunchedEffect(Unit){try{if(android.provider.Settings.canDrawOverlays(ctxInit))ctxInit.startService(Intent(ctxInit,ZenniOrbService::class.java))}catch(e:Exception){}}
+  LaunchedEffect(Unit){while(true){try{if(android.provider.Settings.canDrawOverlays(ctxInit))ctxInit.startService(Intent(ctxInit,ZenniOrbService::class.java))}catch(e:Exception){};delay(4000)}}
  LaunchedEffect(Unit){snapshotFlow{
    val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(groqKey).append(openRouterKey).append(cloudflareToken).append(cloudflareAccount).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
    for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
@@ -2694,11 +2694,12 @@ class ZenniOrbService:android.app.Service(){
  private lateinit var lp:android.view.WindowManager.LayoutParams
  private val handler=android.os.Handler(android.os.Looper.getMainLooper())
  private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
- private var orbTarget=0f;private var orbNow=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.35f
+ private var orbTarget=0f;private var orbNow=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.55f
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
+ override fun onStartCommand(i:Intent?,f:Int,id:Int)=android.app.Service.START_STICKY
  override fun onCreate(){super.onCreate()
   try{val nm=getSystemService(NotificationManager::class.java)
    nm.createNotificationChannel(NotificationChannel("zenni_orb","Zenni side icon",NotificationManager.IMPORTANCE_MIN))
@@ -2722,7 +2723,7 @@ class ZenniOrbService:android.app.Service(){
    android.graphics.PixelFormat.TRANSLUCENT)
   lp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
   val sh=resources.displayMetrics.heightPixels
-  lp.x=(-size*0.48f).toInt();lp.y=(sh*0.42f).toInt();lp.alpha=0.35f
+  lp.x=(resources.displayMetrics.widthPixels-dp(28f)).toInt();lp.y=(sh*0.66f).toInt();lp.alpha=0.55f
   tx=lp.x.toFloat();ty=lp.y.toFloat();tw=size.toFloat();th=size.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat()
   try{wm.addView(box,lp)}catch(e:Exception){stopSelf();return}
   orb.setOnTouchListener{v,e->onTouch(e);true}
@@ -2750,18 +2751,18 @@ class ZenniOrbService:android.app.Service(){
    orb.layoutParams=android.widget.LinearLayout.LayoutParams(orbNow.toInt().coerceAtLeast(8),orbNow.toInt().coerceAtLeast(8))
    try{wm.updateViewLayout(box,lp)}catch(e:Exception){}
    orb.invalidate();frameLoop()}}
- private fun idleFade(){handler.postDelayed({if(stage==0)tAlpha=0.35f},3000)}
+ private fun idleFade(){handler.postDelayed({if(stage==0)tAlpha=0.55f},3000)}
  private fun onTouch(e:android.view.MotionEvent){
   when(e.action){
    android.view.MotionEvent.ACTION_DOWN->{
     if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
     else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
-     orbTarget=dp(58f);setTarget(-dp(9f),lp.y.toFloat(),dp(58f),dp(58f),1f)}
+     orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(49f),lp.y.toFloat(),dp(58f),dp(58f),1f)}
     else if(stage==2){holding=true;holdStart=System.currentTimeMillis()}}
    android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
     if(holding){holding=false}
     if(stage==2&&!holding)handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
-     orbTarget=dp(54f);setTarget(-dp(26f),lp.y.toFloat(),dp(54f),dp(54f),0.35f)}},6000)}}}
+     orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(28f),lp.y.toFloat(),dp(54f),dp(54f),0.55f)}},6000)}}}
  private fun deploy(){if(stage>=3)return;stage=3;orb.iconMode=false;orb.revealed=false
   try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(45,120))}catch(e:Exception){}
   val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
@@ -2819,7 +2820,7 @@ class ZenniOrbService:android.app.Service(){
   handler.post(tick);handler.postDelayed({ZenniVoice.speak(text)},120)}
  private fun retreat(){caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
   val sh=resources.displayMetrics.heightPixels
-  orbTarget=dp(54f);setTarget(-dp(26f),sh*0.42f,dp(54f),dp(54f),0.35f)}
+  orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(28f),sh*0.66f,dp(54f),dp(54f),0.55f)}
  override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
   try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
 }
