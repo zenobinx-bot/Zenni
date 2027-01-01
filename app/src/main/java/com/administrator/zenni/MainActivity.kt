@@ -264,9 +264,9 @@ fun answerMode(tIn:String):Pair<String,String>{
  val t=tIn.lowercase().trim()
  return when{
   listOf("summarize","summarise","summary","shorten","in short","briefly").any{t.contains(it)}->
-   "SUMMARISE" to "MODE: SUMMARISE. Give the whole thing compressed but complete: headline, main idea in 2-3 sentences, then the important points in order. Nothing important dropped, no new detail invented."
+   "SUMMARISE" to "MODE: SUMMARISE. SHORT. Maximum 5 lines total, about 80 words. Main point first, then only the key points. No headline sections, no background, no extra detail. If it is longer than 5 lines you have failed this mode."
   t.startsWith("who is")||t.startsWith("who was")||t.startsWith("tell me about")->
-   "PROFILE" to "MODE: PROFILE. This is a who-is-this ask, never a short note. Write a full arranged profile: WHO THEY ARE (identity, where from, what they do), WHAT THEY ARE KNOWN FOR, THEIR STORY SO FAR (beginning to now, in order, with years), NOTABLE WORK OR MOMENTS, and CURRENT STATUS if evidence gives it. Several sentences per section. Key points alone are a failure here."
+   "PROFILE" to "MODE: PROFILE. Medium profile, about 150-200 words, never a one-line note and never an essay. Who they are, what they are known for, their story in order with years, notable work, current status if known. Short headed sections are fine."
   listOf("example","for instance","like what").any{t.contains(it)}->
    "EXAMPLES" to "MODE: EXAMPLES. Explain briefly, then give 3-5 concrete examples, each with one line on why it counts. Examples carry the answer."
   listOf("compare","difference between"," vs ","versus","better than").any{t.contains(it)}->
@@ -283,7 +283,7 @@ fun answerMode(tIn:String):Pair<String,String>{
 suspend fun callBrain(p:BrainKey,history:List<Msg>,ask:String,memory:String,extra:String=""):String?{
  if(p.key.isBlank())return null
  return withContext(Dispatchers.IO){try{
-  val sys="You are Zenni, personal assistant to Administrator. Direct, no filler, but length follows the MODE instruction in the brief: a profile or explanation is developed, never squeezed into a short note. CRITICAL: never repeat any source, evidence, or draft wording exactly. Everything you were given is raw material only. Rebuild it in your own sentences, your own order, your own structure. Only names, numbers, dates and short quoted titles may stay exact. If a sentence could be copied from the material, rewrite it.  One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" Use the live web evidence when given and name the source briefly. If still unsure, give your best answer and say you are not fully sure. Never refuse with only I do not have that information. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
+  val sys="You are Zenni, personal assistant to Administrator. Direct, no filler, but length follows the MODE instruction in the brief: a profile or explanation is developed, never squeezed into a short note. CRITICAL: never repeat any source, evidence, or draft wording exactly. Everything you were given is raw material only. Rebuild it in your own sentences, your own order, your own structure. Only names, numbers, dates and short quoted titles may stay exact. If a sentence could be copied from the material, rewrite it.  One word ask: dictionary meaning, type, one short example. If asked about other/last chats, use this memory of other chats: "+memory+" Use the live web evidence when given and name the source briefly. If still unsure, give your best answer and say you are not fully sure. LINKS: send a link ONLY when the link itself is the useful thing: Administrator asked to download, open, get, watch, or asked for a link/source. For normal facts, summaries, meanings and profiles send NO link at all. Maximum 2 links, each labelled, after the answer. Never invent a link. ACCURACY: be accurate where it matters, not slow over-checking normal things. Current, costly or uncertain claims get verified; ordinary knowledge is answered directly. Never refuse with only I do not have that information. Never use markdown: no asterisks, no stars, no hashes. Use plain lines and • for bullets. Saved knowledge from past searches is in the memory given; use it first and do not contradict it without reason."+extra
   val msgs=org.json.JSONArray();msgs.put(org.json.JSONObject().put("role","system").put("content",sys))
   for(m in history.takeLast(12)){if(m.pastedWords>0)continue;msgs.put(org.json.JSONObject().put("role",if(m.user)"user" else "assistant").put("content",m.text.take(4000)))}
   if(msgs.length()==1||history.lastOrNull()?.text!=ask)msgs.put(org.json.JSONObject().put("role","user").put("content",ask.take(8000)))
@@ -339,8 +339,8 @@ fun loadKnowledge(ctx:Context):String{return try{val raw=ctx.getSharedPreference
 fun saveKnowledge(ctx:Context,q:String,a:String,chatId:Int=0){if(a.isBlank()||a.trim()=="null"||a.lowercase().contains("missing from the provided material")||a.lowercase().contains("no answer can be given"))return;try{
  val p=ctx.getSharedPreferences("zenni_knowledge",Context.MODE_PRIVATE)
  val old=p.getString("items","")?:""
- val entry="Q: [chat:"+chatId+"] "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(6000)
- val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(40)
+ val entry="Q: [chat:"+chatId+"] [ts:"+System.currentTimeMillis()+"] "+q.take(200)+" A: "+a.replace(Regex("\\s+")," ").take(6000)
+ val items=(listOf(entry)+old.split("\n").filter{it.isNotBlank()&&it.take(80)!=entry.take(80)}).take(200)
  p.edit().putString("items",items.joinToString("\n")).apply()
  // Split into parts: each numbered/lettered section and each bullet point stored separately
  val partsPrefs=ctx.getSharedPreferences("zenni_parts",Context.MODE_PRIVATE)
@@ -751,19 +751,22 @@ fun recallKnowledge(ctx:Context,q:String):String?{
    if(words.size<=3&&title.contains("define"))score+=4
    if(partRef!=null&&o.optString("part")==partRef)score+=6
    if(score>bestScore){bestScore=score;best=o}}
-  if(best!=null&&(bestScore>=6||(partRef!=null&&bestScore>=6))){
+  if(best!=null&&bestScore>=4){
    val t=best.optString("title");val b=best.optString("body")
    return if(b.startsWith(t.take(30)))b else t+"\n"+b}
  }catch(e:Exception){}
  if(words.isEmpty())return null
  val items=loadKnowledge(ctx).split("\n").filter{it.isNotBlank()};if(items.isEmpty())return null
  var best:String?=null;var bestScore=0
- for(it in items){val low=it.lowercase();val qpart=low.substringBefore(" a: ")
+ val expiring=listOf("latest","news","price","version","today","current","score").any{q.lowercase().contains(it)}
+  for(it in items){val low=it.lowercase();val qpart=low.substringBefore(" a: ")
+   if(expiring){val ts=Regex("\\[ts:(\\d+)\\]").find(it)?.groupValues?.get(1)?.toLongOrNull()?:0L
+    if(ts>0L&&System.currentTimeMillis()-ts>86400000L)continue}
   if(words.none{w->qpart.contains(w)||low.contains(w)})continue
-  val score=words.count{w->low.contains(w)}
+  val score=words.count{w->low.contains(w)}+words.count{w->qpart.contains(w)}*2
   if(score>bestScore){bestScore=score;best=it}}
  val asksMemory=q.lowercase().let{it.contains("memory")||it.contains("remember")||it.contains("saved")}
- if(best!=null&&(bestScore>=minOf(words.size,2)||(asksMemory&&bestScore>=1))){
+ if(best!=null&&(bestScore>=2||(asksMemory&&bestScore>=1))){
   val a=best.substringAfter(" A: ","");if(a.isNotBlank())return a.take(2000)}
  return null}
 
@@ -1520,6 +1523,27 @@ suspend fun tryCommands(ctx:Context,rawIn:String):String?{
  return out.joinToString("\n")}
 fun tryOpenAppProbe(p:String):Boolean=Regex("(?i)^\\s*(please\\s+)?(open|launch|start|go to|switch to|return to|bring up|take me to)\\b").containsMatchIn(p)
 
+
+fun tttWinner(b:List<String>):String{
+ val lines=listOf(listOf(0,1,2),listOf(3,4,5),listOf(6,7,8),listOf(0,3,6),listOf(1,4,7),listOf(2,5,8),listOf(0,4,8),listOf(2,4,6))
+ for(l in lines){val v=b[l[0]];if(v.isNotEmpty()&&v==b[l[1]]&&v==b[l[2]])return v}
+ return if(b.all{it.isNotEmpty()})"draw" else ""}
+fun tttBest(b:MutableList<String>,depth:Int,isMax:Boolean):Int{
+ val w=tttWinner(b)
+ if(w=="O")return 10-depth; if(w=="X")return depth-10; if(w=="draw")return 0
+ var best=if(isMax)-100 else 100
+ for(i in 0..8)if(b[i].isEmpty()){b[i]=if(isMax)"O" else "X";val sc=tttBest(b,depth+1,!isMax);b[i]=""
+  best=if(isMax)maxOf(best,sc) else minOf(best,sc)}
+ return best}
+fun tttMove(board:List<String>,level:String):Int{
+ val empty=(0..8).filter{board[it].isEmpty()}
+ if(empty.isEmpty())return -1
+ if(level=="Easy"&&kotlin.random.Random.nextFloat()<0.55f)return empty.random()
+ if(level=="Normal"&&kotlin.random.Random.nextFloat()<0.22f)return empty.random()
+ var best=-100;var pick=empty[0]
+ for(i in empty){val b=board.toMutableList();b[i]="O";val sc=tttBest(b,0,false)
+  if(sc>best){best=sc;pick=i}}
+ return pick}
 class MainActivity:ComponentActivity(){
  override fun onResume(){super.onResume();ZenniState.foreground=true;ZenniState.resumedAt=System.currentTimeMillis()}
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
@@ -1553,7 +1577,7 @@ class MainActivity:ComponentActivity(){
  var attachedUri by remember{mutableStateOf<String?>(null)}; var attachedMap by remember{mutableStateOf("")}; var lastImageMap by remember{mutableStateOf("")}; var readingImage by remember{mutableStateOf(false)}; var attachedPdfText by remember{mutableStateOf("")}; var attachedPdfName by remember{mutableStateOf("")}; val chatPdf=remember{mutableStateMapOf<Int,String>()}; val chatPdfName=remember{mutableStateMapOf<Int,String>()}
  var showAttach by remember{mutableStateOf(false)}; var bubbleMenu by remember{mutableStateOf<Int?>(null)}; var speakingIdx by remember{mutableStateOf<Int?>(null)}; var editingIndex by remember{mutableStateOf<Int?>(null)}
  var search by remember{mutableStateOf("")}; var showArch by remember{mutableStateOf(false)}
- var showSettings by remember{mutableStateOf(false)}; var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
+ var showSettings by remember{mutableStateOf(false)}; var showGames by remember{mutableStateOf(false)}; var gameTab by remember{mutableStateOf("list")}; var showNotifs by remember{mutableStateOf(false)}; var showApps by remember{mutableStateOf(false)}; var appSearch by remember{mutableStateOf("")}; var renamePkg by remember{mutableStateOf<String?>(null)}; var aliasInput by remember{mutableStateOf("")}; var aliasTick by remember{mutableStateOf(0)}; val notifSel=remember{mutableStateListOf<String>()}; var notifTick by remember{mutableStateOf(0)}; var showForget by remember{mutableStateOf(false)}; var voiceOn by remember{mutableStateOf(ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE).getBoolean("voiceOn",false))}; var pending by remember{mutableStateOf(0)}; val pendingChats=remember{mutableStateListOf<Int>()}; val replyGen=remember{mutableStateMapOf<Int,Int>()}; val keyPrefs=remember{ctxInit.getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)}; LaunchedEffect(Unit){ZenniVoice.init(ctxInit)}
  var groqKey by remember{mutableStateOf(keyPrefs.getString("groq","")?.ifBlank{saved?.groqKey?:""}?:(saved?.groqKey?:""))}; var openRouterKey by remember{mutableStateOf(keyPrefs.getString("openrouter","")?.ifBlank{saved?.openRouterKey?:""}?:(saved?.openRouterKey?:""))}; var cloudflareToken by remember{mutableStateOf(keyPrefs.getString("cloudflare","")?.ifBlank{saved?.cloudflareToken?:""}?:(saved?.cloudflareToken?:""))}; var cloudflareAccount by remember{mutableStateOf(saved?.cloudflareAccount?.ifBlank{"48d3dbd9171bc63ab98f109b307c8dc0"}?:"48d3dbd9171bc63ab98f109b307c8dc0")}
  var geminiKey by remember{mutableStateOf(keyPrefs.getString("gemini","")?:"")}
   var tavilyKey by remember{mutableStateOf(keyPrefs.getString("tavily","")?:"")}
@@ -1646,6 +1670,16 @@ class MainActivity:ComponentActivity(){
   if(sentPasted.isNotBlank())chat.msgs.add(Msg(sentPasted.trim(),true,sentPasted.trim().split(Regex("\\s+")).size))
   if(typed.isNotEmpty())chat.msgs.add(Msg(typed,true,imageUri=if(sentPdfText.isBlank())sentUri else ""))
   val key=t.lowercase().trim(); val n=counts[key]?:0; counts[key]=n+1
+   val gamePick=when{
+    listOf("memory match","memory game").any{key.contains(it)}->"memory"
+    key.contains("gomoku")||key.contains("five in a row")->"gomoku"
+    listOf("rock paper","rps").any{key.contains(it)}->"rps"
+    listOf("tic tac toe","tic-tac-toe","tictactoe").any{key.contains(it)}->"ttt"
+    else->null}
+   if(gamePick!=null||key.trim('.','!','?') in listOf("game","games","list of games","play game","play a game","i want to play a game","i want to play game","show games","games list")||listOf("play a game","list of games","want to play").any{key.contains(it)}){
+    gameTab=gamePick?:"list"
+    chat.msgs.add(Msg(if(gamePick==null)"Games, Administrator: tic-tac-toe, memory match, Gomoku, rock paper scissors. Opening the list, pick one." else "Opening it, Administrator. Watch my cursor when I move.",false))
+    showGames=true;return}
   val remAt=Regex("remind me(?: to| of| about)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find(typed)
    ?:Regex("remind me (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+to\\s+(.+))?",RegexOption.IGNORE_CASE).find(typed)?.let{
      Regex("remind me(?: to| of| about)? (.+?) (?:at|on) (\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",RegexOption.IGNORE_CASE).find("remind me to "+it.groupValues[4].ifEmpty{"your reminder"}+" at "+it.groupValues[1]+":"+it.groupValues[2].ifEmpty{"00"}+" "+it.groupValues[3])}
@@ -1684,11 +1718,14 @@ class MainActivity:ComponentActivity(){
      nameMatch!=null->"Saved, Administrator. I will remember it, and I will not call you that on a normal day."
      else->null}
     val local=tryCommands(ctx,typed.ifEmpty{t})?:profileAnswer?:reply(typed.ifEmpty{t},n,if(sentPasted.isNotBlank())sentPasted.trim().split(Regex("\\s+")).size else 0)
+    val lowSelf=t.lowercase().trim().trim('.','!','?')
+    val selfAsk=listOf("who are you","who am i","what are you","your name","how old are you","your age","your birthday","when were you born","what can you do","are you a cat","do you sleep","hello","hi","hey","bye","brb","i'm back","im back","thank you","thanks","good morning","good afternoon","good evening","good night","how are you").any{lowSelf==it||lowSelf.startsWith(it+" ")}
+    val localStrong=selfAsk||profileAnswer!=null||(!local.startsWith("That needs my Deep")&&!local.contains("Dictionary brain connects")&&t.trim().split(Regex("\\s+")).size<=6&&listOf("who is","what is","when","where","latest","price","news").none{lowSelf.contains(it)})
     val read=breakdownIntent(typed.ifEmpty{t})
     val deepSearch=t.lowercase().contains("deep search")||t.lowercase().startsWith("deep:")
      val conceptAsk=Regex("^(define|explain|discuss|describe|list|outline|compare|differentiate)\\b").containsMatchIn(t.lowercase().trim())&&t.trim().split(Regex("\\s+")).size>=3
      val pdfAsk=t.lowercase().contains("pdf")&&listOf("make","create","turn","pdf this","pdf that","as pdf","into pdf","to pdf").any{t.lowercase().contains(it)}
-     val needsDeep=pdfAsk||(conceptAsk||read.chosen!="dictionary")&&(deepSearch||conceptAsk||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects"))
+     val needsDeep=!localStrong&&(pdfAsk||(conceptAsk||read.chosen!="dictionary")&&(deepSearch||conceptAsk||local.startsWith("That needs my Deep")||local.contains("Dictionary brain connects")))
     val steps=mutableListOf<String>()
     steps.add("Reading your message|You said: \""+t.take(80)+"\". I worked out what kind of ask this is before doing anything.")
     steps.add("Breaking it down|"+read.parts+" I "+read.why+", so I followed that meaning before looking for anything.")
@@ -1700,7 +1737,7 @@ class MainActivity:ComponentActivity(){
     val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question","about").any{lowT.contains(it)})
     val pdfPicked=if(pdfInChat)pickPdfSection(pdfText,t) else "" to ""
     val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
-    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","how to","recipe","cook","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" ")
+    val isFact=!localStrong&&(pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","how to","recipe","cook","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" "))
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val prevHeadline=chat.msgs.filter{!it.user}.lastOrNull()?.text?.lines()?.firstOrNull()?.trim()?:""
     val contextSubject=lastSubject.ifBlank{
@@ -1713,16 +1750,17 @@ class MainActivity:ComponentActivity(){
      "context"->"Your request leaned on our conversation, so \"some\" means \""+picIntent.subject+"\" from before. No need to repeat yourself."
      else->"You want pictures, but of what is not clear and our conversation does not say. I will ask instead of guessing."})
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
-    val recalled=if(!incognito&&confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
+    val recalled=if(!incognito&&confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&!localStrong&&!lowT.contains("check again"))recallKnowledge(ctx,contextQ) else null
     if(recalled!=null)steps.add("Found it in my memory|I already learned this from a past search, so I arranged the part you asked for. No key used, no data used.")
-    else if(needsDeep)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
+    else if(!localStrong&&!isCreate)steps.add("Checking my memory|Nothing saved matches this yet, so this one needs outside help.")
+     if(localStrong)steps.add("Answering myself|This is about me, you, or normal talk. No internet, no key, no data used.")
     if(isCreate&&needsDeep)steps.add("This needs the Deep brain|Creating or coding is not a web search job. Searching would only dump articles, so I skipped the web and went straight to the keys.")
     val own=if(confirm==null&&recalled==null&&(isFact||picIntent.kind in listOf("clear","context"))&&!isCreate)ownSearch(if(picOnly)picIntent.subject else t) else SearchReport("",emptyList(),"",emptyList())
      steps.addAll(own.steps)
      val web0=if(incognito)"" else if(confirm==null&&recalled==null&&isFact&&!isCreate)webSearch(t,tavilyKey) else ""
     val web=if(web0.isBlank()&&!incognito&&recalled==null&&isFact&&!isCreate){val subj=t.lowercase().replace(Regex("\\b(birthday|born|birth|age|who is|when is|which year)\\b"),"").trim();if(subj.isNotBlank()&&subj!=t.lowercase())webSearch(subj,tavilyKey) else web0} else web0
      val mode=answerMode(t)
-     steps.add("Choosing how to answer|Mode: "+mode.first+". I decide the shape before writing: summarise, explain, profile, examples, guide, compare, current, or direct.")
+     steps.add("Choosing how to answer|Mode: "+mode.first+". Route: "+when{read.chosen=="dictionary"->"dictionary first";listOf("latest","news","price","version","today").any{lowT.contains(it)}->"fresh sources, this can expire";listOf("download","install","app").any{lowT.contains(it)}->"official place / Play Store";listOf("watch","video").any{lowT.contains(it)}->"video, because you want to watch";listOf("error","code","github").any{lowT.contains(it)}->"docs and code places";conceptAsk->"saved parts first, then key";else->"memory, then web"}+". Not every search goes to the same place.")
      if(!incognito&&isFact&&!isCreate&&recalled==null){
       if(web.isNotBlank())steps.add("PLACE:Tavily|My own search ran first. Then Tavily added fresh sources to strengthen it. I compare both and rewrite everything myself.")
       else steps.add("PLACE:Tavily|My own search ran first. Tavily added nothing this time, so I work from my own results alone.")}
@@ -1758,13 +1796,15 @@ class MainActivity:ComponentActivity(){
      incognito&&confirm==null->own.summary
      brain==null&&own.summary.isNotBlank()&&isFact&&!isCreate->own.summary
      else->r}
+    val linkAsk=listOf("link","download","open","watch","video","install","get the app","source","website").any{lowT.contains(it)}
+    if(!linkAsk)finalR=finalR.replace(Regex("https?://\\S+"),"").replace(Regex("\\n{3,}"),"\n\n").trim()
     if(pdfAsk&&brain!=null){val docTitle=cleanR.lines().firstOrNull{it.isNotBlank()}?.replace("*","")?.trim()?.take(70)?:"Zenni document"
      val docBody=cleanR.lines().drop(1).joinToString("\n").trim().ifBlank{cleanR}
      val made=makeZenniPdf(ctx,docTitle,docBody)
      if(made!=null){steps.add("Making the PDF|Arranged it clean on your phone: shouting headlines, page numbers"+(if(docBody.length>6000)", contents page because it is long" else ", no contents page because it is short")+". Saved in Downloads/Zenni. I did NOT save its contents to my memory, I only remember in this chat that I made it.")
       finalR="Done, Administrator. Your PDF is ready: "+made.first+".\n\nTap Open PDF below to read it, or Share to send it. It is saved in Downloads, in the Zenni folder. I have not saved what is inside it to my memory.\nPDFURI::"+made.second}
      else{steps.add("Making the PDF|The PDF failed to write on the phone, so I gave you the arranged document in chat instead.");finalR="Administrator, the PDF file failed to write, so here is the arranged document instead:\n\n"+cleanR}}
-    if(!incognito&&brain!=null&&confirm==null&&recalled==null&&!pdfAsk&&!r.startsWith("All 3 keys")){saveKnowledge(ctx,t,r,genChat);steps.add("Saving what I learned|Saved this under your question so I can answer parts of it offline later, arranged, not just repeated.")}
+    if(!incognito&&confirm==null&&recalled==null&&!pdfAsk&&!localStrong&&!isCreate&&finalR.length>40&&!finalR.startsWith("All keys")&&!finalR.contains("could not")&&picIntent.kind=="none"){saveKnowledge(ctx,t,finalR,genChat);steps.add("Saving what I learned|Saved under your question, whoever produced it, so next time I answer from memory offline.")}
     if(gen==(replyGen[genChat]?:0)){val wantImg=picIntent.kind in listOf("clear","context")||listOf("recipe","who is","recommend","best ").any{lowT.contains(it)}
      val picUrls=if(wantImg)own.images.ifEmpty{fetchPictures(if(picIntent.subject.isNotBlank())picIntent.subject else t,tavilyKey,incognito)} else emptyList()
      val webImgs=if(picUrls.isEmpty())emptyList() else if(incognito)picUrls else cachePictures(ctx,genChat,picUrls)
@@ -1826,6 +1866,9 @@ class MainActivity:ComponentActivity(){
      Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};sdPicker.launch(null)}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
       LineIcon("doc",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
       Text("SD warehouse",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text(if(sdTreeUri(ctx)!=null)"Ready" else "Grant folder",color=accent)}
+     Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showGames=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+      LineIcon("box",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
+      Text("Games with Zenni",color=fg,fontSize=17.sp);Spacer(Modifier.weight(1f));Text("4 games",color=accent)}
      Row(Modifier.fillMaxWidth().clickable{scope.launch{drawer.close()};showSettings=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      LineIcon("gear",accent,Modifier.size(24.dp));Spacer(Modifier.width(14.dp))
      Text("Settings",color=fg,fontSize=17.sp)}
@@ -1901,7 +1944,7 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxWidth().padding(end=24.dp)){
          Row(Modifier.clickable{open=!open}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
           LoadingCat(30.dp,spinning=false);Spacer(Modifier.width(8.dp))
-          Text(if(open)"Hide thinking" else "Show thinking",color=muted,fontSize=14.sp)
+          Text(if(open)"Hide thinking" else "Thought"+(if(m.steps.contains("Found it in my memory"))" · from memory" else if(m.steps.contains("Answering myself"))" · no internet" else if(m.deep)" · checked outside" else " · on the phone")+(if(m.steps.contains("Saving what I learned"))" · saved" else ""),color=muted,fontSize=13.sp)
           Spacer(Modifier.width(4.dp));Text(if(open)"\u2304" else ">",color=muted,fontSize=14.sp)}
          if(open){Column(Modifier.padding(start=38.dp,top=2.dp,bottom=6.dp)){
           val steps=if(m.steps.isNotBlank())m.steps.lines().map{it.substringBefore("|") to it.substringAfter("|","")} else if(m.deep)listOf(
@@ -1919,8 +1962,10 @@ class MainActivity:ComponentActivity(){
            title.contains("Tavily")||title.contains("web myself")->"4 · TAVILY CHECK"
            title.startsWith("Asking")||title.contains("answered")||title.contains("failed")||title.contains("Keys")||title.contains("Deep")->"5 · API KEY"
            else->"6 · WRITING AND SAVING"}
-          var lastStage=""
-          for((t,d) in steps){
+          var lastStage="";val seenTitles=mutableSetOf<String>()
+           for((t,d0) in steps){
+            if(!seenTitles.add(t))continue
+            val d=d0.replace(Regex("https?://\\S+"),"").take(170)
            val stage=stageOf(t)
            if(stage!=lastStage){lastStage=stage
             Text(stage,color=accent,fontSize=12.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp,bottom=4.dp))}
@@ -1931,7 +1976,7 @@ class MainActivity:ComponentActivity(){
               Text(place.take(1),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)}
              Spacer(Modifier.width(8.dp));Text(place,color=fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}
             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=38.dp,bottom=6.dp))}
-           else{Text("•  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=6.dp))
+           else{Text("\u2713  "+t,color=fg,fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=6.dp))
             Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=20.dp,bottom=6.dp))}}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
          Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
@@ -2022,7 +2067,223 @@ class MainActivity:ComponentActivity(){
   }
  }
 
- if(showApps){
+
+  if(showGames){
+   val gprefs=ctx.getSharedPreferences("zenni_games",Context.MODE_PRIVATE)
+   var board by remember{mutableStateOf(List(9){""})}
+   var level by remember{mutableStateOf(gprefs.getString("ttt_level","Normal")?:"Normal")}
+   var wins by remember{mutableStateOf(gprefs.getInt("ttt_wins",0))}
+   var losses by remember{mutableStateOf(gprefs.getInt("ttt_losses",0))}
+   var draws by remember{mutableStateOf(gprefs.getInt("ttt_draws",0))}
+   var cursorCell by remember{mutableStateOf(-1)}
+   var thinking by remember{mutableStateOf(false)}
+   var status by remember{mutableStateOf("Your move, Administrator. You are X.")}
+   val winner=tttWinner(board)
+   fun saveScore(){gprefs.edit().putInt("ttt_wins",wins).putInt("ttt_losses",losses).putInt("ttt_draws",draws).putString("ttt_level",level).apply()}
+   fun finishCheck(b:List<String>):Boolean{
+    return when(tttWinner(b)){
+     "X"->{wins++;status="You win, Administrator. Clean line. Again?";saveScore();true}
+     "O"->{losses++;status="I win this one, Administrator. My paw was faster.";saveScore();true}
+     "draw"->{draws++;status="Draw, Administrator. Neither of us blinked.";saveScore();true}
+     else->false}}
+   Column(Modifier.fillMaxSize().background(bg).systemBarsPadding().padding(18.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("Games with Zenni",color=fg,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+     Text("Close",color=accent,fontWeight=FontWeight.Bold,modifier=Modifier.clickable{showGames=false}.padding(8.dp))}
+
+     Spacer(Modifier.height(6.dp))
+     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+      for((id,label) in listOf("list" to "List","ttt" to "Tic-tac-toe","memory" to "Memory","gomoku" to "Gomoku","rps" to "RPS")){
+       Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if(gameTab==id)accent else panel).clickable{gameTab=id}.padding(horizontal=10.dp,vertical=8.dp)){
+        Text(label,color=if(gameTab==id)Color.White else fg,fontSize=12.sp,fontWeight=FontWeight.Bold)}}}
+     Spacer(Modifier.height(14.dp))
+     if(gameTab=="list"){
+      Text("Pick one, Administrator. Or just say its name in chat.",color=muted,fontSize=15.sp)
+      Spacer(Modifier.height(14.dp))
+      for((id,name,desc) in listOf(
+       Triple("ttt","Tic-tac-toe","You are X, I am O. Easy, Normal, or Unbeatable."),
+       Triple("memory","Memory match","Flip cards, find pairs. I remember cards I have seen."),
+       Triple("gomoku","Gomoku","Five in a row on a 9x9 board. I block and build."),
+       Triple("rps","Rock paper scissors","Instant rounds. I learn your habits, so vary it."))){
+       Box(Modifier.fillMaxWidth().padding(bottom=10.dp).clip(RoundedCornerShape(18.dp)).background(panel).clickable{gameTab=id}.padding(16.dp)){
+        Column{Text(name,color=fg,fontSize=18.sp,fontWeight=FontWeight.Bold)
+         Text(desc,color=muted,fontSize=14.sp,modifier=Modifier.padding(top=4.dp))}}}
+     } else if(gameTab=="memory"){
+      val symbols=listOf("★","●","▲","◆","♥","✿")
+      var deck by remember{mutableStateOf((symbols+symbols).shuffled())}
+      var flipped by remember{mutableStateOf(listOf<Int>())}
+      var matched by remember{mutableStateOf(setOf<Int>())}
+      var seenCards by remember{mutableStateOf(mapOf<Int,String>())}
+      var uScore by remember{mutableStateOf(0)}; var zScore by remember{mutableStateOf(0)}
+      var mBusy by remember{mutableStateOf(false)}; var mCursor by remember{mutableStateOf(-1)}
+      var mMsg by remember{mutableStateOf("Your turn, Administrator. Flip two cards.")}
+      Text("MEMORY MATCH",color=accent,fontSize=14.sp,fontWeight=FontWeight.Bold)
+      Text(mMsg,color=muted,fontSize=15.sp,modifier=Modifier.padding(top=6.dp))
+      Spacer(Modifier.height(14.dp))
+      Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+       for(r in 0..2){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        for(c in 0..3){val i=r*4+c;val up=i in flipped||i in matched
+         Box(Modifier.size(74.dp).clip(RoundedCornerShape(16.dp)).background(if(i in matched)Color(0xFF14532D) else if(mCursor==i)Color(0xFF5B21B6) else panel)
+          .border(2.dp,if(mCursor==i)Color.White else accent.copy(alpha=0.4f),RoundedCornerShape(16.dp))
+          .clickable{
+           if(!mBusy&&!up&&flipped.size<2){
+            seenCards=seenCards+(i to deck[i]);val f=flipped+i;flipped=f
+            if(f.size==2){mBusy=true
+             scope.launch{delay(800)
+              if(deck[f[0]]==deck[f[1]]){matched=matched+f;uScore++;flipped=emptyList();mBusy=false
+               mMsg=if(matched.size>=12)"Finished. You $uScore, me $zScore." else "Pair. Yours. Go again."}
+              else{flipped=emptyList();mMsg="No pair. My turn, watch the cursor..."
+               delay(600)
+               val known=seenCards.entries.filter{it.key !in matched}.groupBy({it.value},{it.key}).values.firstOrNull{it.size>=2}
+               val picks=if(known!=null)known.take(2) else (0..11).filter{it !in matched}.shuffled().take(2)
+               mCursor=picks[0];delay(650);flipped=listOf(picks[0]);seenCards=seenCards+(picks[0] to deck[picks[0]])
+               delay(550);mCursor=picks[1];delay(650);flipped=picks;seenCards=seenCards+(picks[1] to deck[picks[1]])
+               delay(850);mCursor=-1
+               if(deck[picks[0]]==deck[picks[1]]){matched=matched+picks;zScore++;mMsg=if(matched.size>=12)"Finished. You $uScore, me $zScore." else "My pair. I remembered. Your turn."}
+               else mMsg="No pair for me either. Your turn."
+               flipped=emptyList();mBusy=false}}}}},
+          contentAlignment=Alignment.Center){
+          Text(if(up)deck[i] else "?",color=if(up)Color(0xFFF0C978) else muted,fontSize=30.sp,fontWeight=FontWeight.Bold)
+          if(mCursor==i)Text("➤",color=Color.White,fontSize=22.sp,modifier=Modifier.align(Alignment.TopStart).padding(4.dp))}}}}}
+      Spacer(Modifier.height(16.dp))
+      Text("You $uScore   ·   Zenni $zScore",color=fg,fontSize=16.sp,fontWeight=FontWeight.Bold)
+      Spacer(Modifier.height(12.dp))
+      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(accent).clickable{
+        deck=(symbols+symbols).shuffled();flipped=emptyList();matched=emptySet();seenCards=emptyMap();uScore=0;zScore=0;mBusy=false;mCursor=-1;mMsg="New cards, Administrator. Your turn."}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
+       Text("New game",color=Color.White,fontWeight=FontWeight.Bold)}
+     } else if(gameTab=="gomoku"){
+      var gBoard by remember{mutableStateOf(List(81){""})}
+      var gBusy by remember{mutableStateOf(false)}; var gCursor by remember{mutableStateOf(-1)}
+      var gMsg by remember{mutableStateOf("Five in a row wins, Administrator. You are gold.")}
+      fun gWin(b:List<String>,who:String):Boolean{
+       val dirs=listOf(1 to 0,0 to 1,1 to 1,1 to -1)
+       for(y in 0..8)for(x in 0..8){if(b[y*9+x]!=who)continue
+        for((dx,dy) in dirs){var n=0;for(k in 0..4){val nx=x+dx*k;val ny=y+dy*k
+         if(nx in 0..8&&ny in 0..8&&b[ny*9+nx]==who)n++ else break}
+         if(n>=5)return true}}
+       return false}
+      fun gScore(b:List<String>,i:Int,who:String):Int{
+       val x=i%9;val y=i/9;var total=0
+       for((dx,dy) in listOf(1 to 0,0 to 1,1 to 1,1 to -1)){
+        var n=1;for(sgn in listOf(1,-1)){var k=1
+         while(true){val nx=x+dx*k*sgn;val ny=y+dy*k*sgn
+          if(nx in 0..8&&ny in 0..8&&b[ny*9+nx]==who){n++;k++}else break}}
+        total+=when(n){5->100000;4->10000;3->1000;2->100;else->10}}
+       return total}
+      Text("GOMOKU",color=accent,fontSize=14.sp,fontWeight=FontWeight.Bold)
+      Text(gMsg,color=muted,fontSize=15.sp,modifier=Modifier.padding(top=6.dp))
+      Spacer(Modifier.height(14.dp))
+      Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+       for(y in 0..8){Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){
+        for(x in 0..8){val i=y*9+x;val v=gBoard[i]
+         Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(if(gCursor==i)Color(0xFF5B21B6) else panel)
+          .border(1.dp,accent.copy(alpha=0.3f),RoundedCornerShape(9.dp))
+          .clickable{
+           if(!gBusy&&v.isEmpty()&&!gWin(gBoard,"X")&&!gWin(gBoard,"O")){
+            val b1=gBoard.toMutableList();b1[i]="X";gBoard=b1
+            if(gWin(b1,"X"))gMsg="Five. You win, Administrator."
+            else{gBusy=true;gMsg="My move. Watch the cursor..."
+             scope.launch{delay(550)
+              val empty=(0..80).filter{b1[it].isEmpty()}
+              val mv=empty.maxByOrNull{gScore(b1,it,"O")*2+gScore(b1,it,"X")}?:-1
+              if(mv>=0){gCursor=mv;delay(700);val b2=b1.toMutableList();b2[mv]="O";gBoard=b2
+               gMsg=if(gWin(b2,"O"))"Five for me, Administrator." else listOf("Placed. Your move.","There. Block that.","Stone down. Go on.").random()
+               delay(300);gCursor=-1}
+              gBusy=false}}}},
+          contentAlignment=Alignment.Center){
+          if(v.isNotEmpty())Box(Modifier.size(24.dp).clip(CircleShape).background(if(v=="X")Color(0xFFF0C978) else accent))
+          if(gCursor==i)Text("➤",color=Color.White,fontSize=16.sp,modifier=Modifier.align(Alignment.TopStart))}}}}}
+      Spacer(Modifier.height(14.dp))
+      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(accent).clickable{
+        gBoard=List(81){""};gBusy=false;gCursor=-1;gMsg="New board, Administrator. You start."}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
+       Text("New game",color=Color.White,fontWeight=FontWeight.Bold)}
+     } else if(gameTab=="rps"){
+      var rMsg by remember{mutableStateOf("Pick one, Administrator. I am watching your habits.")}
+      var rYou by remember{mutableStateOf("")}; var rMe by remember{mutableStateOf("")}
+      var rWins by remember{mutableStateOf(gprefs.getInt("rps_wins",0))}
+      var rLoss by remember{mutableStateOf(gprefs.getInt("rps_losses",0))}
+      var rDraw by remember{mutableStateOf(gprefs.getInt("rps_draws",0))}
+      Text("ROCK PAPER SCISSORS",color=accent,fontSize=14.sp,fontWeight=FontWeight.Bold)
+      Text(rMsg,color=muted,fontSize=15.sp,modifier=Modifier.padding(top=6.dp))
+      Spacer(Modifier.height(20.dp))
+      if(rYou.isNotEmpty()){
+       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+        Column(horizontalAlignment=Alignment.CenterHorizontally){Text(rYou,fontSize=52.sp);Text("You",color=muted)}
+        Column(horizontalAlignment=Alignment.CenterHorizontally){Text(rMe,fontSize=52.sp);Text("Zenni",color=muted)}}
+       Spacer(Modifier.height(20.dp))}
+      Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+       for((name,icon) in listOf("rock" to "✊","paper" to "✋","scissors" to "✌")){
+        Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(panel).clickable{
+          val counts=listOf("rock","paper","scissors").map{it to gprefs.getInt("rps_"+it,0)}
+          gprefs.edit().putInt("rps_"+name,gprefs.getInt("rps_"+name,0)+1).apply()
+          val favourite=counts.maxByOrNull{it.second}?.first?:"rock"
+          val counter=when(favourite){"rock"->"paper";"paper"->"scissors";else->"rock"}
+          val mine=if(kotlin.random.Random.nextFloat()<0.55f)counter else listOf("rock","paper","scissors").random()
+          rYou=icon;rMe=when(mine){"rock"->"✊";"paper"->"✋";else->"✌"}
+          val beats=mapOf("rock" to "scissors","paper" to "rock","scissors" to "paper")
+          when{name==mine->{rDraw++;rMsg="Draw. Same paw."}
+           beats[name]==mine->{rWins++;rMsg="You win that one, Administrator."}
+           else->{rLoss++;rMsg="Mine. I read you."}}
+          gprefs.edit().putInt("rps_wins",rWins).putInt("rps_losses",rLoss).putInt("rps_draws",rDraw).apply()
+         }.padding(vertical=18.dp),contentAlignment=Alignment.Center){
+         Column(horizontalAlignment=Alignment.CenterHorizontally){Text(icon,fontSize=36.sp)
+          Text(name,color=fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}}}}
+      Spacer(Modifier.height(18.dp))
+      Text("You $rWins   ·   Zenni $rLoss   ·   Draws $rDraw",color=fg,fontSize=16.sp,fontWeight=FontWeight.Bold)
+     } else {
+     Text("TIC-TAC-TOE",color=accent,fontSize=14.sp,fontWeight=FontWeight.Bold)
+    Text(status,color=muted,fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(top=6.dp))
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     for(lv in listOf("Easy","Normal","Unbeatable")){
+      Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if(level==lv)accent else panel).clickable{level=lv;saveScore()}.padding(horizontal=14.dp,vertical=9.dp)){
+       Text(lv,color=if(level==lv)Color.White else fg,fontSize=13.sp,fontWeight=FontWeight.Bold)}}}
+    Spacer(Modifier.height(18.dp))
+    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+      for(r in 0..2){
+       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        for(c in 0..2){
+         val i=r*3+c;val v=board[i]
+         Box(Modifier.size(96.dp).clip(RoundedCornerShape(20.dp))
+          .background(if(cursorCell==i)Color(0xFF5B21B6) else panel)
+          .border(2.dp,if(cursorCell==i)Color.White else accent.copy(alpha=0.45f),RoundedCornerShape(20.dp))
+          .clickable{
+           if(!thinking&&winner.isEmpty()&&v.isEmpty()){
+            val b1=board.toMutableList();b1[i]="X";board=b1;cursorCell=-1
+            if(!finishCheck(b1)){
+             thinking=true;status="My turn. Watch the cursor..."
+             scope.launch{
+              delay(650)
+              val mv=tttMove(b1,level)
+              if(mv>=0){cursorCell=mv;delay(750)
+               val b2=b1.toMutableList();b2[mv]="O";board=b2
+               if(!finishCheck(b2))status=listOf("Your move, Administrator.","Placed. Your turn.","There. What is your answer?","O is down. Go on.").random()
+               delay(350);cursorCell=-1}
+              thinking=false}}}},
+          contentAlignment=Alignment.Center){
+          if(v.isNotEmpty())Text(v,color=if(v=="X")Color(0xFFF0C978) else accent,fontSize=44.sp,fontWeight=FontWeight.Bold)
+          if(cursorCell==i)Text("➤",color=Color.White,fontSize=30.sp,modifier=Modifier.align(Alignment.TopStart).padding(6.dp))
+         }}}}}}
+    Spacer(Modifier.height(20.dp))
+    Text("You $wins   ·   Zenni $losses   ·   Draws $draws",color=fg,fontSize=16.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(accent).clickable{
+       board=List(9){""};cursorCell=-1;thinking=false;status="New board, Administrator. You are X, you start."}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
+      Text("New game",color=Color.White,fontWeight=FontWeight.Bold)}
+     Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(panel).clickable{
+       if(!thinking){board=List(9){""};thinking=true;status="I start this time. Watch the cursor..."
+        scope.launch{delay(600);val mv=listOf(0,2,4,6,8).random();cursorCell=mv;delay(750)
+         val b=MutableList(9){""};b[mv]="O";board=b;status="Placed. Your move, Administrator."
+         delay(350);cursorCell=-1;thinking=false}}}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
+      Text("Zenni starts",color=fg,fontWeight=FontWeight.Bold)}}
+    Spacer(Modifier.height(18.dp))
+     }
+    
+   }
+  }
+  if(showApps){
   ModalBottomSheet(onDismissRequest={showApps=false},containerColor=if(dark)Color(0xFF2B1C4E) else Color(0xFFBFAEDD)){
    val apps=remember(showApps,aliasTick){launchableApps(ctx)}
    Column(Modifier.fillMaxWidth().padding(horizontal=20.dp).padding(bottom=24.dp)){

@@ -39,6 +39,9 @@ class ZenniEyesService:AccessibilityService(){
  private var stablePolls=0
  private var noNewScrolls=0
  private var autoScrolls=0
+ private var scrollPhase=0
+ private var bubbleExpanded=false
+ private var bubbleLp:WindowManager.LayoutParams?=null
 
  private inner class CursorView(c:Context,val mode:String,val x1:Float,val y1:Float,val x2:Float,val y2:Float):View(c){
   private val startAt=System.currentTimeMillis()
@@ -107,24 +110,58 @@ class ZenniEyesService:AccessibilityService(){
 
  private fun showBubble(){
   if(bubble!=null)return
+  bubbleExpanded=false
+  drawBubble()
+ }
+ private fun drawBubble(){
   try{
    val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager
-   val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.parseColor("#2A1454"));setPadding(18,14,18,14)}
-   val title=TextView(this).apply{text="Zenni · Grok hunt";setTextColor(Color.WHITE);textSize=13f}
-   status=TextView(this).apply{text="Watching Grok…";setTextColor(Color.parseColor("#D9C7FF"));textSize=11f}
-   val scrollBtn=Button(this).apply{text="Auto Scroll";setOnClickListener{startAutoHunt()}}
-   val stopBtn=Button(this).apply{text="Stop + Return";setOnClickListener{finishHunt()}}
-   box.addView(title);box.addView(status);box.addView(scrollBtn);box.addView(stopBtn)
+   bubble?.let{try{wm.removeView(it)}catch(e:Exception){}}
+   val prefs=getSharedPreferences("zenni_eyes_ui",Context.MODE_PRIVATE)
+   val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.parseColor(if(bubbleExpanded)"#2A1454" else "#4C1D95"))
+    setPadding(if(bubbleExpanded)18 else 10,if(bubbleExpanded)14 else 10,if(bubbleExpanded)18 else 10,if(bubbleExpanded)14 else 10)}
+   if(bubbleExpanded){
+    val title=TextView(this).apply{text="Zenni · Grok hunt";setTextColor(Color.WHITE);textSize=13f}
+    status=TextView(this).apply{text="Watching Grok…";setTextColor(Color.parseColor("#D9C7FF"));textSize=11f}
+    val scrollBtn=Button(this).apply{text="Auto Scroll";setOnClickListener{startAutoHunt()}}
+    val stopBtn=Button(this).apply{text="Stop + Return";setOnClickListener{finishHunt()}}
+    box.addView(title);box.addView(status);box.addView(scrollBtn);box.addView(stopBtn)
+   } else {
+    status=null
+    val tab=TextView(this).apply{text="Z";setTextColor(Color.WHITE);textSize=16f;gravity=Gravity.CENTER}
+    box.addView(tab)
+   }
    val type=if(Build.VERSION.SDK_INT>=26)WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
    val lp=WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
-   lp.gravity=Gravity.END or Gravity.CENTER_VERTICAL;lp.x=8
+   lp.gravity=Gravity.END or Gravity.CENTER_VERTICAL;lp.x=0;lp.y=prefs.getInt("tab_y",0)
+   bubbleLp=lp
+   var downY=0f;var startY=0;var moved=false
+   box.setOnTouchListener{_,ev->
+    when(ev.action){
+     android.view.MotionEvent.ACTION_DOWN->{downY=ev.rawY;startY=lp.y;moved=false;true}
+     android.view.MotionEvent.ACTION_MOVE->{
+      val dy=(ev.rawY-downY).toInt()
+      if(kotlin.math.abs(dy)>24){moved=true;lp.y=startY+dy
+       try{wm.updateViewLayout(box,lp)}catch(e:Exception){}}
+      true}
+     android.view.MotionEvent.ACTION_UP->{
+      if(moved){prefs.edit().putInt("tab_y",lp.y).apply()}
+      else if(!bubbleExpanded){bubbleExpanded=true;drawBubble();scheduleCollapse()}
+      true}
+     else->false}}
+   box.setOnLongClickListener{if(!bubbleExpanded){finishHunt();true}else false}
    wm.addView(box,lp);bubble=box
-  }catch(e:Exception){toast("Zenni bubble could not float, Administrator.")}
+  }catch(e:Exception){toast("Zenni tab could not float, Administrator.")}
+ }
+ private fun scheduleCollapse(){
+  handler.postDelayed({
+   if(bubble!=null&&bubbleExpanded){bubbleExpanded=false;drawBubble()}
+  },4000)
  }
  private fun hideBubble(){
   try{val wm=getSystemService(Context.WINDOW_SERVICE) as WindowManager;bubble?.let{wm.removeView(it)}}catch(e:Exception){}
-  bubble=null;status=null
+  bubble=null;status=null;bubbleExpanded=false
  }
 
  private fun collectText():String{
@@ -161,7 +198,7 @@ class ZenniEyesService:AccessibilityService(){
  }
  private fun startAutoHunt(){
   if(autoRunning)return
-  autoRunning=true;lastTextLen=0;stablePolls=0;noNewScrolls=0;autoScrolls=0
+  autoRunning=true;lastTextLen=0;stablePolls=0;noNewScrolls=0;autoScrolls=0;scrollPhase=0
   setStatus("Waiting for Grok to finish…")
   handler.postDelayed({pollAnswer()},2500)
  }
@@ -174,13 +211,29 @@ class ZenniEyesService:AccessibilityService(){
   setStatus("Answer settled. Hunting by myself…")
   autoScrollStep()
  }
+ private fun swipeReal(down:Boolean){
+  try{
+   val w=resources.displayMetrics.widthPixels.toFloat()
+   val h=resources.displayMetrics.heightPixels.toFloat()
+   val y1=if(down)h*0.38f else h*0.72f
+   val y2=if(down)h*0.72f else h*0.38f
+   showRay("swipe",w*0.5f,y1,w*0.5f,y2)
+   handler.postDelayed({
+    try{
+     val path=Path().apply{moveTo(w*0.5f,y1);lineTo(w*0.5f,y2)}
+     val gesture=GestureDescription.Builder()
+      .addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
+     dispatchGesture(gesture,null,null)
+    }catch(e:Exception){}
+   },350)
+  }catch(e:Exception){}
+ }
  private fun autoScrollStep(){
   if(!autoRunning)return
-  val before=GrokHunt.capture.lines().size
+  val beforeText=collectText()
   captureNow()
-  val gained=GrokHunt.capture.lines().size-before
-  if(autoScrolls>0&&gained==0)noNewScrolls++ else noNewScrolls=0
-  if(noNewScrolls>=2||autoScrolls>=15){
+  val gained=GrokHunt.capture.lines().size
+  if(autoScrolls>=24){
    autoRunning=false
    setStatus("Hunt done · "+GrokHunt.screens+" screens · "+topicHits()+" lines about your topic")
    toast("Grok hunt done, Administrator.")
@@ -188,18 +241,26 @@ class ZenniEyesService:AccessibilityService(){
    return
   }
   autoScrolls++
-  showSwipeRay()
+  val down=scrollPhase==0
+  setStatus(if(down)"Going to the start of Grok's answer…" else "Reading down through the answer…")
+  swipeReal(down)
   handler.postDelayed({
-   try{
-    val w=resources.displayMetrics.widthPixels.toFloat()
-    val h=resources.displayMetrics.heightPixels.toFloat()
-    val path=Path().apply{moveTo(w*0.5f,h*0.72f);lineTo(w*0.5f,h*0.38f)}
-    val gesture=GestureDescription.Builder()
-     .addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
-    dispatchGesture(gesture,null,null)
-   }catch(e:Exception){}
-   handler.postDelayed({autoScrollStep()},1700)
-  },350)
+   if(!autoRunning)return@postDelayed
+   val afterText=collectText()
+   val moved=afterText!=beforeText
+   if(!moved){
+    noNewScrolls++
+    if(scrollPhase==0){scrollPhase=1;noNewScrolls=0;setStatus("Top reached. Now reading down.")}
+    else if(noNewScrolls>=2){
+     autoRunning=false
+     setStatus("Hunt done · "+GrokHunt.screens+" screens · "+topicHits()+" lines about your topic")
+     toast("Grok hunt done, Administrator.")
+     handler.postDelayed({finishHunt()},1600)
+     return@postDelayed
+    } else setStatus("Screen did not move. Trying again…")
+   } else noNewScrolls=0
+   handler.postDelayed({autoScrollStep()},900)
+  },1600)
  }
  private fun captureThenScroll(){
   showSwipeRay()
