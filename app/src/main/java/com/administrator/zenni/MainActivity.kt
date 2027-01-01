@@ -2728,7 +2728,7 @@ class ZenniOrbService:android.app.Service(){
   orb.setOnTouchListener{v,e->onTouch(e);true}
   frameLoop()
  }
- private fun setTarget(x:Float,y:Float,w:Float,h:Float,alpha:Float,after:(()=>Unit)?=null){
+ private fun setTarget(x:Float,y:Float,w:Float,h:Float,alpha:Float,after:((()->Unit)?)=null){
   tx=x;ty=y;tw=w;th=h;tAlpha=alpha;arrive=after}
  private fun frameLoop(){
   android.view.Choreographer.getInstance().postFrameCallback{now->
