@@ -1633,7 +1633,7 @@ class MainActivity:ComponentActivity(){
    override fun onError(e:Int){listening=false;if(e!=7&&e!=6)Toast.makeText(ctx,"I did not catch that. Tap mic and try again",Toast.LENGTH_SHORT).show()}
    override fun onResults(r:Bundle?){listening=false;val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty();if(t.isNotEmpty()){input="";sendRef.value?.invoke(t)}}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-    if(t.isNotBlank()){if(pendingRun!=null)cancelPending();if(typingMode&&Regex("(?i)\\bstop\\b").containsMatchIn(t)){typingMode=false;stopSwallow=true}}}
+   }
    override fun onEvent(t:Int,p:Bundle?){}
   })
   val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
@@ -2931,7 +2931,7 @@ class ZenniOrbService:android.app.Service(){
       schedulePending(2330,sessionText.trim())}
     if(sessionActive)handler.postDelayed({startRecognizer()},250)}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-    if(t.isNotBlank()&&pendingRun!=null)cancelPending()}
+    if(t.isNotBlank()){if(pendingRun!=null)cancelPending();if(typingMode&&Regex("(?i)\\bstop\\b").containsMatchIn(t)){typingMode=false;stopSwallow=true}}}
    override fun onEvent(t:Int,p:Bundle?){}})
   val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
