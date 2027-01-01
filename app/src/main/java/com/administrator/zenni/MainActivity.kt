@@ -2694,7 +2694,7 @@ class ZenniOrbService:android.app.Service(){
  private lateinit var lp:android.view.WindowManager.LayoutParams
  private val handler=android.os.Handler(android.os.Looper.getMainLooper())
  private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
- private var orbTarget=0f;private var orbNow=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.55f
+ private var orbTarget=0f;private var orbNow=0f;private var curX=0f;private var curY=0f;private var curW=0f;private var curH=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.55f
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
@@ -2724,7 +2724,7 @@ class ZenniOrbService:android.app.Service(){
   lp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
   val sh=resources.displayMetrics.heightPixels
   lp.x=(resources.displayMetrics.widthPixels-dp(28f)).toInt();lp.y=(sh*0.66f).toInt();lp.alpha=0.55f
-  tx=lp.x.toFloat();ty=lp.y.toFloat();tw=size.toFloat();th=size.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat()
+  tx=lp.x.toFloat();ty=lp.y.toFloat();tw=size.toFloat();th=size.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat();curX=tx;curY=ty;curW=tw;curH=th
   try{wm.addView(box,lp)}catch(e:Exception){stopSelf();return}
   orb.setOnTouchListener{v,e->onTouch(e);true}
   frameLoop()
@@ -2736,11 +2736,12 @@ class ZenniOrbService:android.app.Service(){
    val dt=if(lastFrame==0L)0.016f else ((now-lastFrame)/1e9f).coerceIn(0.001f,0.05f);lastFrame=now
    // critically-damped style easing: frame-rate independent, no jumps
    val k=1f-exp(-dt*7.5f)
-   lp.x=(lp.x+(tx-lp.x)*k).toInt();lp.y=(lp.y+(ty-lp.y)*k).toInt()
-   lp.width=(lp.width+(tw-lp.width)*k).toInt().coerceAtLeast(8);lp.height=(lp.height+(th-lp.height)*k).toInt().coerceAtLeast(8)
-   orbNow+=(orbTarget-orbNow)*k
+   curX+=(tx-curX)*k;curY+=(ty-curY)*k;curW+=(tw-curW)*k;curH+=(th-curH)*k
+   if(abs(tx-curX)<2f)curX=tx;if(abs(ty-curY)<2f)curY=ty;if(abs(tw-curW)<2f)curW=tw;if(abs(th-curH)<2f)curH=th
+   lp.x=curX.toInt();lp.y=curY.toInt();lp.width=curW.toInt().coerceAtLeast(8);lp.height=curH.toInt().coerceAtLeast(8)
+   orbNow+=(orbTarget-orbNow)*k;if(abs(orbTarget-orbNow)<1.5f)orbNow=orbTarget
    lp.alpha+=(tAlpha-lp.alpha)*(1f-exp(-dt*5f))
-   if(abs(tx-lp.x)<1.5f&&abs(ty-lp.y)<1.5f&&abs(tw-lp.width)<2f){val a=arrive;arrive=null;a?.invoke()}
+   if(curX==tx&&curY==ty&&curW==tw){val a=arrive;arrive=null;a?.invoke()}
    // hold glow over exactly 3 seconds
    if(holding){orb.glow=((System.currentTimeMillis()-holdStart)/3000f).coerceIn(0f,1f)
     if(orb.glow>=1f){holding=false;orb.glow=0f;deploy()}}
@@ -2755,7 +2756,8 @@ class ZenniOrbService:android.app.Service(){
  private fun onTouch(e:android.view.MotionEvent){
   when(e.action){
    android.view.MotionEvent.ACTION_DOWN->{
-    if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
+    if(stage>=3){try{recognizer?.cancel()}catch(ex:Exception){};arrive=null;retreat()}
+    else if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
     else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
      orbTarget=dp(58f);setTarget(resources.displayMetrics.widthPixels-dp(49f),lp.y.toFloat(),dp(58f),dp(58f),1f)}
     else if(stage==2){holding=true;holdStart=System.currentTimeMillis()}}
@@ -2768,15 +2770,18 @@ class ZenniOrbService:android.app.Service(){
   val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
   val big=dp(228f)
   // start tiny at centre like far away, grow to middle size only
-  lp.x=(sw/2-dp(14f)).toInt();lp.y=(sh/2-dp(14f)).toInt();lp.width=dp(28f).toInt();lp.height=dp(28f).toInt()
+  curX=sw/2-dp(14f);curY=sh/2-dp(14f);curW=dp(28f);curH=dp(28f);lp.x=curX.toInt();lp.y=curY.toInt();lp.width=curW.toInt();lp.height=curH.toInt()
   orb.ampTarget=0.55f;orbNow=dp(28f);orbTarget=big
-  setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){
+  var glided=false
+  fun glide(){if(glided)return;glided=true
    handler.postDelayed({ // glide to top-left, small, caption beside
     val small=dp(56f)
     caption.visibility=android.view.View.VISIBLE;caption.text="Listening…"
     orbTarget=small
     setTarget(dp(10f),dp(46f),dp(310f),dp(86f),1f){listen()}
-   },650)}}
+   },650)}
+  setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){glide()}
+  handler.postDelayed({glide()},1600)}
  private fun listen(){stage=4;orb.ampTarget=0.18f
   try{recognizer?.destroy()}catch(e:Exception){}
   if(!SpeechRecognizer.isRecognitionAvailable(this)){speakBack("I cannot hear on this phone yet, Administrator.");return}
