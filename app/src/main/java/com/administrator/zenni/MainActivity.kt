@@ -1642,6 +1642,7 @@ class MainActivity:ComponentActivity(){
   try{listening=true;recognizer.startListening(intent)}catch(e:Exception){listening=false;Toast.makeText(ctx,"Mic could not start",Toast.LENGTH_SHORT).show()}
  }
  LaunchedEffect(Unit){withContext(Dispatchers.IO){cleanupTempPics(ctxInit)}}
+  LaunchedEffect(Unit){try{if(android.provider.Settings.canDrawOverlays(ctxInit))ctxInit.startService(Intent(ctxInit,ZenniOrbService::class.java))}catch(e:Exception){}}
  LaunchedEffect(Unit){snapshotFlow{
    val sb=StringBuilder();sb.append(dark).append('|').append(textSize).append('|').append(groqKey).append(openRouterKey).append(cloudflareToken).append(cloudflareAccount).append('|').append(currentId).append('|').append(nextId).append('|').append(lineSeed)
    for(c in chats){sb.append('#').append(c.id).append('|').append(c.title).append('|').append(c.pinned).append('|').append(c.archived).append('|').append(c.msgs.size)
@@ -2519,7 +2520,7 @@ class MainActivity:ComponentActivity(){
       Triple("Notifications","Her chime, greetings, reminders",Build.VERSION.SDK_INT<33||granted("android.permission.POST_NOTIFICATIONS")),
       Triple("Photos","Sending her images to read",Build.VERSION.SDK_INT<33||granted("android.permission.READ_MEDIA_IMAGES")),
       Triple("Zenni Eyes","Accessibility, she reads your screen",eyesOn),
-      Triple("Display over other apps","Wake pulse over other apps, later",android.provider.Settings.canDrawOverlays(ctx)),
+      Triple("Display over other apps","Her side icon and glass circle over other apps",android.provider.Settings.canDrawOverlays(ctx)),
       Triple("Default assistant","She answers as your phone assistant, later",assistantOn),
       Triple("Notification Access","She lists your notifications in the side menu",notifAccessOn(ctx)))
      Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).padding(horizontal=16.dp,vertical=6.dp)){
@@ -2633,4 +2634,192 @@ class MainActivity:ComponentActivity(){
    confirmButton={TextButton({if(name.isNotBlank())c.title=name;rename=false}){Text("Save")}},
    dismissButton={TextButton({rename=false}){Text("Cancel")}})
  }
+}
+
+// ===== Zenni side icon + glass water orb (build 581) =====
+class ZenniOrbView(ctx:Context):android.view.View(ctx){
+ var amp=0.12f; var ampTarget=0.12f; var phase=0f; var glow=0f; var iconMode=true; var revealed=false
+ private val p=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+ private val path=android.graphics.Path()
+ private var catBmp:android.graphics.Bitmap?=null
+ init{try{val id=resources.getIdentifier("zenni_cat","drawable",ctx.packageName);if(id!=0){val d=androidx.core.content.ContextCompat.getDrawable(ctx,id);if(d!=null){catBmp=android.graphics.Bitmap.createBitmap(160,160,android.graphics.Bitmap.Config.ARGB_8888);val c=android.graphics.Canvas(catBmp!!);d.setBounds(0,0,160,160);d.draw(c)}}}catch(e:Exception){}}
+ override fun onDraw(c:android.graphics.Canvas){
+  val w=width.toFloat();val h=height.toFloat();val cx=w/2f;val cy=h/2f;val r=min(w,h)/2f-2f
+  if(r<=4f)return
+  // green hold glow filling from bottom
+  if(glow>0f){p.style=android.graphics.Paint.Style.FILL;p.shader=null;p.color=android.graphics.Color.argb((90+140*glow).toInt(),34,197,94)
+   path.reset();path.addCircle(cx,cy,r,android.graphics.Path.Direction.CW);c.save();c.clipPath(path)
+   c.drawRect(0f,h*(1f-glow),w,h,p);c.restore()}
+  // glass body: violet radial gradient, light from top-left
+  p.style=android.graphics.Paint.Style.FILL
+  p.shader=android.graphics.RadialGradient(cx-r*0.35f,cy-r*0.4f,r*1.9f,
+   intArrayOf(android.graphics.Color.argb(235,139,92,246),android.graphics.Color.argb(235,76,29,149),android.graphics.Color.argb(240,24,10,48)),
+   floatArrayOf(0f,0.55f,1f),android.graphics.Shader.TileMode.CLAMP)
+  c.drawCircle(cx,cy,r,p);p.shader=null
+  // water waves inside, clipped to circle
+  c.save();path.reset();path.addCircle(cx,cy,r,android.graphics.Path.Direction.CW);c.clipPath(path)
+  for(layer in 0..2){
+   val baseY=cy+r*(0.08f+layer*0.16f)
+   val a=r*(0.03f+amp*0.16f)*(1f-layer*0.22f)
+   val len=r*(1.5f-layer*0.28f)
+   p.color=android.graphics.Color.argb(150-layer*38,255,255,255)
+   path.reset();path.moveTo(cx-r,baseY)
+   var x=cx-r
+   while(x<=cx+r){val t=(x-(cx-r))/(2f*r)
+    val y=baseY+sin((x/len)*6.283f+phase*(1f+layer*0.35f)).toFloat()*a
+      +sin((x/(len*0.45f))*6.283f-phase*1.7f+layer).toFloat()*a*0.45f
+    path.lineTo(x,y);x+=r/28f}
+   path.lineTo(cx+r,cy+r);path.lineTo(cx-r,cy+r);path.close();c.drawPath(path,p)}
+  // cat icon cropped inside while in icon mode
+  if(iconMode&&revealed&&catBmp!=null){p.alpha=235
+   val s2=r*1.7f;c.drawBitmap(catBmp!!,null,android.graphics.RectF(cx-s2/2f,cy-s2/2f,cx+s2/2f,cy+s2/2f),p);p.alpha=255}
+  // reflective glass highlight
+  p.shader=android.graphics.RadialGradient(cx-r*0.38f,cy-r*0.45f,r*0.85f,
+   intArrayOf(android.graphics.Color.argb(150,255,255,255),android.graphics.Color.argb(0,255,255,255)),
+   floatArrayOf(0f,1f),android.graphics.Shader.TileMode.CLAMP)
+  c.drawCircle(cx,cy,r,p);p.shader=null
+  // bright rim + small specular dot
+  p.style=android.graphics.Paint.Style.STROKE;p.strokeWidth=max(1.2f,r*0.022f)
+  p.color=android.graphics.Color.argb(170,221,214,254);c.drawCircle(cx,cy,r-p.strokeWidth/2f,p)
+  p.style=android.graphics.Paint.Style.FILL;p.color=android.graphics.Color.argb(200,255,255,255)
+  c.drawCircle(cx-r*0.42f,cy-r*0.52f,r*0.07f,p)
+  c.restore()
+ }
+}
+class ZenniOrbService:android.app.Service(){
+ private lateinit var wm:android.view.WindowManager
+ private lateinit var orb:ZenniOrbView
+ private lateinit var caption:android.widget.TextView
+ private lateinit var box:android.widget.LinearLayout
+ private lateinit var lp:android.view.WindowManager.LayoutParams
+ private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+ private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
+ private var orbTarget=0f;private var orbNow=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.35f
+ private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:(()=>Unit)?=null
+ private var recognizer:SpeechRecognizer?=null
+ private fun dp(v:Float)=(v*resources.displayMetrics.density)
+ override fun onBind(i:Intent?)=null
+ override fun onCreate(){super.onCreate()
+  try{val nm=getSystemService(NotificationManager::class.java)
+   nm.createNotificationChannel(NotificationChannel("zenni_orb","Zenni side icon",NotificationManager.IMPORTANCE_MIN))
+   val n=android.app.Notification.Builder(this,"zenni_orb").setContentTitle("Zenni").setContentText("Side icon ready. Long-press her to talk.")
+    .setSmallIcon(resources.getIdentifier("zenni_cat","drawable",packageName).let{if(it==0)android.R.drawable.ic_dialog_info else it}).build()
+   if(Build.VERSION.SDK_INT>=34)startForeground(77,n,128) else startForeground(77,n)}catch(e:Exception){}
+  if(!android.provider.Settings.canDrawOverlays(this)){stopSelf();return}
+  wm=getSystemService(android.view.WindowManager::class.java)
+  orb=ZenniOrbView(this);caption=android.widget.TextView(this)
+  caption.setTextColor(android.graphics.Color.WHITE);caption.textSize=14f;caption.maxWidth=dp(235f).toInt()
+  caption.setPadding(dp(10f).toInt(),dp(7f).toInt(),dp(10f).toInt(),dp(7f).toInt())
+  caption.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(16f);setColor(android.graphics.Color.argb(205,24,12,48))}
+  caption.visibility=android.view.View.GONE
+  box=android.widget.LinearLayout(this);box.orientation=android.widget.LinearLayout.HORIZONTAL
+  box.gravity=android.view.Gravity.CENTER_VERTICAL;box.addView(orb);box.addView(caption)
+  val size=dp(54f).toInt()
+  orb.layoutParams=android.widget.LinearLayout.LayoutParams(size,size)
+  lp=android.view.WindowManager.LayoutParams(size,size,
+   if(Build.VERSION.SDK_INT>=26)android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else 2038,
+   android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+   android.graphics.PixelFormat.TRANSLUCENT)
+  lp.gravity=android.view.Gravity.TOP or android.view.Gravity.START
+  val sh=resources.displayMetrics.heightPixels
+  lp.x=(-size*0.48f).toInt();lp.y=(sh*0.42f).toInt();lp.alpha=0.35f
+  tx=lp.x.toFloat();ty=lp.y.toFloat();tw=size.toFloat();th=size.toFloat();orbTarget=size.toFloat();orbNow=size.toFloat()
+  try{wm.addView(box,lp)}catch(e:Exception){stopSelf();return}
+  orb.setOnTouchListener{v,e->onTouch(e);true}
+  frameLoop()
+ }
+ private fun setTarget(x:Float,y:Float,w:Float,h:Float,alpha:Float,after:(()=>Unit)?=null){
+  tx=x;ty=y;tw=w;th=h;tAlpha=alpha;arrive=after}
+ private fun frameLoop(){
+  android.view.Choreographer.getInstance().postFrameCallback{now->
+   val dt=if(lastFrame==0L)0.016f else ((now-lastFrame)/1e9f).coerceIn(0.001f,0.05f);lastFrame=now
+   // critically-damped style easing: frame-rate independent, no jumps
+   val k=1f-exp(-dt*7.5f)
+   lp.x=(lp.x+(tx-lp.x)*k).toInt();lp.y=(lp.y+(ty-lp.y)*k).toInt()
+   lp.width=(lp.width+(tw-lp.width)*k).toInt().coerceAtLeast(8);lp.height=(lp.height+(th-lp.height)*k).toInt().coerceAtLeast(8)
+   orbNow+=(orbTarget-orbNow)*k
+   lp.alpha+=(tAlpha-lp.alpha)*(1f-exp(-dt*5f))
+   if(abs(tx-lp.x)<1.5f&&abs(ty-lp.y)<1.5f&&abs(tw-lp.width)<2f){val a=arrive;arrive=null;a?.invoke()}
+   // hold glow over exactly 3 seconds
+   if(holding){orb.glow=((System.currentTimeMillis()-holdStart)/3000f).coerceIn(0f,1f)
+    if(orb.glow>=1f){holding=false;orb.glow=0f;deploy()}}
+   else if(orb.glow>0f)orb.glow=(orb.glow-dt*2.2f).coerceAtLeast(0f)
+   // waves: amplitude eases, phase flows faster when loud
+   orb.amp+=(orb.ampTarget-orb.amp)*(1f-exp(-dt*9f))
+   orb.phase+=dt*(1.6f+orb.amp*5.5f)
+   orb.layoutParams=android.widget.LinearLayout.LayoutParams(orbNow.toInt().coerceAtLeast(8),orbNow.toInt().coerceAtLeast(8))
+   try{wm.updateViewLayout(box,lp)}catch(e:Exception){}
+   orb.invalidate();frameLoop()}}
+ private fun idleFade(){handler.postDelayed({if(stage==0)tAlpha=0.35f},3000)}
+ private fun onTouch(e:android.view.MotionEvent){
+  when(e.action){
+   android.view.MotionEvent.ACTION_DOWN->{
+    if(stage==0){stage=1;tAlpha=0.95f;idleFade()}
+    else if(stage==1){stage=2;orb.revealed=true;tAlpha=1f
+     orbTarget=dp(58f);setTarget(-dp(9f),lp.y.toFloat(),dp(58f),dp(58f),1f)}
+    else if(stage==2){holding=true;holdStart=System.currentTimeMillis()}}
+   android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
+    if(holding){holding=false}
+    if(stage==2&&!holding)handler.postDelayed({if(stage==2){stage=0;orb.revealed=false
+     orbTarget=dp(54f);setTarget(-dp(26f),lp.y.toFloat(),dp(54f),dp(54f),0.35f)}},6000)}}}
+ private fun deploy(){if(stage>=3)return;stage=3;orb.iconMode=false;orb.revealed=false
+  try{val vib=getSystemService(android.os.Vibrator::class.java);vib?.vibrate(android.os.VibrationEffect.createOneShot(45,120))}catch(e:Exception){}
+  val sw=resources.displayMetrics.widthPixels.toFloat();val sh=resources.displayMetrics.heightPixels.toFloat()
+  val big=dp(228f)
+  // start tiny at centre like far away, grow to middle size only
+  lp.x=(sw/2-dp(14f)).toInt();lp.y=(sh/2-dp(14f)).toInt();lp.width=dp(28f).toInt();lp.height=dp(28f).toInt()
+  orb.ampTarget=0.55f;orbNow=dp(28f);orbTarget=big
+  setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){
+   handler.postDelayed({ // glide to top-left, small, caption beside
+    val small=dp(56f)
+    caption.visibility=android.view.View.VISIBLE;caption.text="Listening…"
+    orbTarget=small
+    setTarget(dp(10f),dp(46f),dp(310f),dp(86f),1f){listen()}
+   },650)}}
+ private fun listen(){stage=4;orb.ampTarget=0.18f
+  try{recognizer?.destroy()}catch(e:Exception){}
+  if(!SpeechRecognizer.isRecognitionAvailable(this)){speakBack("I cannot hear on this phone yet, Administrator.");return}
+  recognizer=SpeechRecognizer.createSpeechRecognizer(this)
+  recognizer?.setRecognitionListener(object:RecognitionListener{
+   override fun onReadyForSpeech(p:Bundle?){caption.text="Listening…"}
+   override fun onBeginningOfSpeech(){}
+   override fun onRmsChanged(rms:Float){orb.ampTarget=((rms+2f)/11f).coerceIn(0.12f,1f)}
+   override fun onBufferReceived(b:ByteArray?){}
+   override fun onEndOfSpeech(){orb.ampTarget=0.14f;caption.text="Thinking…"}
+   override fun onError(e:Int){orb.ampTarget=0.12f;speakBack("I did not catch that, Administrator.")}
+   override fun onResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+    if(t.isEmpty())speakBack("I did not catch that, Administrator.") else answer(t)}
+   override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+    if(t.isNotEmpty())caption.text=t}
+   override fun onEvent(t:Int,p:Bundle?){}})
+  val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+   putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)}
+  try{recognizer?.startListening(i)}catch(e:Exception){speakBack("My microphone is busy, Administrator.")}}
+ private fun answer(t:String){caption.text="Thinking…";orb.ampTarget=0.3f
+  Thread{var out:String?=null
+   try{out=tryCommands(this,t)}catch(e:Exception){}
+   if(out.isNullOrBlank()){try{
+    val kp=getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)
+    val web=webSearch(t,kp.getString("tavily","")?:"")
+    out=deepBrain(kp.getString("groq","")?:"",kp.getString("openrouter","")?:"",kp.getString("cloudflare","")?:"",
+      "48d3dbd9171bc63ab98f109b307c8dc0",kp.getString("gemini","")?:"",emptyList(),
+      t+"\n\nSearch findings, summarise short in your own words, never copy:\n"+web.take(3500))
+    if(out.isNullOrBlank())out=if(web.isNotBlank())web.take(420) else reply(t,0)
+   }catch(e:Exception){out=reply(t,0)}}
+   val finalOut=(out?:"I am here, Administrator.").substringBefore("\nPDFURI::").take(700)
+   handler.post{speakBack(finalOut)}}.start()}
+ private fun speakBack(text:String){orb.ampTarget=0.5f
+  ZenniVoice.init(this)
+  val words=text.split(" ");var shown=0
+  val tick=object:Runnable{override fun run(){shown++
+   caption.text=words.take(shown).joinToString(" ")
+   if(shown<words.size)handler.postDelayed(this,190) else handler.postDelayed({retreat()},2600)}}
+  handler.post(tick);handler.postDelayed({ZenniVoice.speak(text)},120)}
+ private fun retreat(){caption.visibility=android.view.View.GONE;orb.iconMode=true;stage=0;orb.ampTarget=0.12f
+  val sh=resources.displayMetrics.heightPixels
+  orbTarget=dp(54f);setTarget(-dp(26f),sh*0.42f,dp(54f),dp(54f),0.35f)}
+ override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
+  try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
 }
