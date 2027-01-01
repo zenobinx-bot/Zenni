@@ -2799,13 +2799,13 @@ class ZenniOrbService:android.app.Service(){
   try{recognizer?.startListening(i)}catch(e:Exception){speakBack("My microphone is busy, Administrator.")}}
  private fun answer(t:String){caption.text="Thinking…";orb.ampTarget=0.3f
   Thread{var out:String?=null
-   try{out=tryCommands(this,t)}catch(e:Exception){}
+   try{out=kotlinx.coroutines.runBlocking{tryCommands(this@ZenniOrbService,t)}}catch(e:Exception){}
    if(out.isNullOrBlank()){try{
     val kp=getSharedPreferences("zenni_keys",Context.MODE_PRIVATE)
-    val web=webSearch(t,kp.getString("tavily","")?:"")
-    out=deepBrain(kp.getString("groq","")?:"",kp.getString("openrouter","")?:"",kp.getString("cloudflare","")?:"",
+    val web=kotlinx.coroutines.runBlocking{webSearch(t,kp.getString("tavily","")?:"")}
+    out=kotlinx.coroutines.runBlocking{deepBrain(kp.getString("groq","")?:"",kp.getString("openrouter","")?:"",kp.getString("cloudflare","")?:"",
       "48d3dbd9171bc63ab98f109b307c8dc0",kp.getString("gemini","")?:"",emptyList(),
-      t+"\n\nSearch findings, summarise short in your own words, never copy:\n"+web.take(3500))
+      t+"\n\nSearch findings, summarise short in your own words, never copy:\n"+web.take(3500))}
     if(out.isNullOrBlank())out=if(web.isNotBlank())web.take(420) else reply(t,0)
    }catch(e:Exception){out=reply(t,0)}}
    val finalOut=(out?:"I am here, Administrator.").substringBefore("\nPDFURI::").take(700)
