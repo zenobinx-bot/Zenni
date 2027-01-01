@@ -2716,7 +2716,9 @@ class ZenniOrbService:android.app.Service(){
  private var recognizer:SpeechRecognizer?=null;private var sessionText="";private var sessionActive=false;private var imeBottom=0;private var lastImeCheck=0L
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
- override fun onStartCommand(i:Intent?,f:Int,id:Int)=android.app.Service.START_STICKY
+ override fun onStartCommand(i:Intent?,f:Int,id:Int):Int{
+  if(i?.action=="com.administrator.zenni.DEPLOY")handler.postDelayed({if(stage<=2){stage=2;deploy()}},250)
+  return android.app.Service.START_STICKY}
  override fun onCreate(){super.onCreate()
   try{val nm=getSystemService(NotificationManager::class.java)
    nm.createNotificationChannel(NotificationChannel("zenni_orb","Zenni side icon",NotificationManager.IMPORTANCE_MIN))
@@ -2896,4 +2898,26 @@ class ZenniOrbService:android.app.Service(){
   box.gravity=android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END;orbTarget=dp(54f);setTarget(resources.displayMetrics.widthPixels-dp(114f),sh*0.80f-dp(43f),dp(140f),dp(140f),0f)}
  override fun onDestroy(){try{wm.removeView(box)}catch(e:Exception){}
   try{recognizer?.destroy()}catch(e:Exception){};super.onDestroy()}
+}
+
+// ===== Zenni as default phone assistant (build 591) =====
+class ZenniAssistService:android.service.voice.VoiceInteractionService(){
+ override fun onReady(){super.onReady()}
+}
+class ZenniAssistSessionService:android.service.voice.VoiceInteractionSessionService(){
+ override fun onNewSession(args:Bundle?):android.service.voice.VoiceInteractionSession{
+  return object:android.service.voice.VoiceInteractionSession(this){
+   override fun onHandleAssist(state:android.service.voice.VoiceInteractionSession.AssistState){
+    try{val i=Intent(this@ZenniAssistSessionService,ZenniOrbService::class.java)
+     i.action="com.administrator.zenni.DEPLOY";startService(i)}catch(e:Exception){
+     try{startActivity(Intent(this@ZenniAssistSessionService,MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}catch(e2:Exception){}}
+    finish()}
+   override fun onHandleScreenshot(screenshot:android.graphics.Bitmap?){}
+  }}}
+class ZenniRecognitionService:android.speech.RecognitionService(){
+ override fun onStartListening(recognizerIntent:Intent?,listener:Callback?){
+  try{listener?.error(SpeechRecognizer.ERROR_CLIENT)}catch(e:Exception){}}
+ override fun onCancel(listener:Callback?){}
+ override fun onStopListening(listener:Callback?){}
 }
