@@ -124,6 +124,74 @@ class ZenniEyesService:AccessibilityService(){
   for(i in 0 until n.childCount){val f=findSend(n.getChild(i),depth+1);if(f!=null)return f}
   return null
  }
+ private fun clickNode(n:AccessibilityNodeInfo?):Boolean{
+  var node=n;var hops=0
+  while(node!=null&&hops<4){
+   if(node.isClickable&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true
+   node=node.parent;hops++
+  }
+  return false
+ }
+ private fun tapAt(x:Float,y:Float){
+  try{
+   val path=Path().apply{moveTo(x,y)}
+   val gesture=GestureDescription.Builder()
+    .addStroke(GestureDescription.StrokeDescription(path,0,90)).build()
+   dispatchGesture(gesture,null,null)
+  }catch(e:Exception){}
+ }
+ private fun pressSend(attempt:Int){
+  try{
+   val root=rootInActiveWindow
+   val labelled=findSend(root)
+   if(labelled!=null&&clickNode(labelled)){setStatus("Sent. Watching Grok answer…");return}
+   val box=findEditable(root)
+   val boxRect=Rect();box?.getBoundsInScreen(boxRect)
+   val w=resources.displayMetrics.widthPixels
+   val h=resources.displayMetrics.heightPixels
+   val candidates=mutableListOf<Pair<AccessibilityNodeInfo,Rect>>()
+   val banned=listOf("mic","voice","speak","attach","plus","camera","image","photo","gallery","file","emoji","keyboard","mode","think","deepsearch","deep search","fun","regular","search","close","back","menu","history","new chat","share","copy")
+   fun walk(n:AccessibilityNodeInfo?,depth:Int){
+    if(n==null||depth>18)return
+    if(n.isClickable&&n.isVisibleToUser){
+     val r=Rect();n.getBoundsInScreen(r)
+     val label=((n.text?.toString()?:"")+" "+(n.contentDescription?.toString()?:"")).lowercase().trim()
+     val nearBox=box==null||(r.centerY()>boxRect.top-h/6&&r.centerY()<boxRect.bottom+h/8)
+     val rightSide=r.centerX()>w*0.68
+     val small=r.width() in 20..(w/3)&&r.height() in 20..(h/6)
+     val bottomHalf=r.centerY()>h*0.45
+     if(nearBox&&rightSide&&small&&bottomHalf&&banned.none{label.contains(it)}&&label.length<24)
+      candidates.add(n to r)
+    }
+    for(i in 0 until n.childCount)walk(n.getChild(i),depth+1)
+   }
+   walk(root,0)
+   // best: closest to the text box row, furthest right
+   val sorted=candidates.sortedWith(compareBy<Pair<AccessibilityNodeInfo,Rect>>{
+    if(box==null)0 else kotlin.math.abs(it.second.centerY()-boxRect.centerY())
+   }.thenByDescending{it.second.centerX()})
+   val best=sorted.firstOrNull()
+   if(best!=null){
+    val r=best.second
+    if(clickNode(best.first)){setStatus("Sent by position. Watching Grok…");return}
+    tapAt(r.centerX().toFloat(),r.centerY().toFloat())
+    setStatus("Tapped send spot. Watching Grok…");return
+   }
+   if(attempt<5){
+    setStatus("Hunting send button… try "+(attempt+1))
+    handler.postDelayed({pressSend(attempt+1)},900)
+   }else{
+    // last resort: tap far right of the input row
+    if(box!=null&&boxRect.width()>0){
+     tapAt(w*0.93f,boxRect.centerY().toFloat())
+     setStatus("Tapped input-row end. If Grok did not send, tap send yourself.")
+    }else setStatus("Send button not found. Tap send yourself, Administrator.")
+   }
+  }catch(e:Exception){
+   if(attempt<5)handler.postDelayed({pressSend(attempt+1)},900)
+   else setStatus("Send hunt failed. Tap send yourself, Administrator.")
+  }
+ }
  private fun typeIntoGrok(prompt:String,attempt:Int){
   try{
    val root=rootInActiveWindow
@@ -137,11 +205,7 @@ class ZenniEyesService:AccessibilityService(){
    val args=Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,prompt)}
    val ok=box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)
    if(!ok){setStatus("Typing refused. Long-press and paste.");return}
-   handler.postDelayed({
-    val send=findSend(rootInActiveWindow)
-    if(send!=null){send.performAction(AccessibilityNodeInfo.ACTION_CLICK);setStatus("Sent. Watching Grok answer…")}
-    else setStatus("Prompt typed. Tap send yourself, Administrator.")
-   },700)
+   handler.postDelayed({pressSend(0)},900)
   }catch(e:Exception){setStatus("Typing failed. Tap the box yourself.")}
  }
 
