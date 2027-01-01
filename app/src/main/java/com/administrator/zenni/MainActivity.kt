@@ -2695,7 +2695,7 @@ class ZenniOrbService:android.app.Service(){
  private val handler=android.os.Handler(android.os.Looper.getMainLooper())
  private var stage=0 //0 tucked 1 clear 2 revealed 3 deploying 4 active
  private var orbTarget=0f;private var orbNow=0f;private var tx=0f;private var ty=0f;private var tw=0f;private var th=0f;private var tAlpha=0.35f
- private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:(()=>Unit)?=null
+ private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
