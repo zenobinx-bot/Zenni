@@ -387,7 +387,7 @@ data class OwnResult(val title:String,val url:String,val snip:String,val source:
 
 fun cleanSearchQuery(tIn:String):String{
  var t=fixTypos(tIn).trim()
- val strips=listOf("show me a picture of","show me pictures of","show me an image of","show me images of","show me a photo of","show me photos of","show me","picture of","pictures of","image of","images of","photo of","photos of","search for","look up","find me","give me","tell me about","who is","what is","recipe for","how to make")
+ val strips=listOf("show me a picture of","show me pictures of","show me an image of","show me images of","show me a photo of","show me photos of","show me","picture of","pictures of","image of","images of","photo of","photos of","search for","look up","find me","give me","tell me about","who is","what is","recipe for","how to make","how to do","how to cook","how do i make","how do i cook","how to","recipe")
  var changed=true
  while(changed){changed=false;val low=t.lowercase()
   for(p in strips){if(low.startsWith(p+" ")){t=t.substring(p.length).trim();changed=true;break}}}
@@ -404,11 +404,23 @@ suspend fun ddgImages(q:String):List<String>{return withContext(Dispatchers.IO){
   val scored=mutableListOf<Pair<Int,String>>()
   for(i in 0 until minOf(30,arr.length())){val o=arr.optJSONObject(i)?:continue
    val title=o.optString("title");val thumb=o.optString("thumbnail");val img=o.optString("image")
-   val url=if(thumb.startsWith("http"))thumb else img
+   val url=if(img.startsWith("http"))img else thumb
    if(!url.startsWith("http"))continue
+   val contextWords=setOf("singer","artist","actor","actress","rapper","footballer","writer","author","anime","recipe","food","picture","image","photo")
+   val subject=words.filter{it !in contextWords}
+   val titleCompact=title.lowercase().replace(Regex("[^a-z0-9]"),"")
+   val subjectCompact=subject.joinToString("")
+   val badPic=listOf("fanart","fan art","wallpaper","drawing","ai generated","yarn","wool","football","club logo","logo","tattoo","cosplay","merch","poster for sale")
+   if(badPic.any{title.lowercase().contains(it)})continue
+   val nameHit=subjectCompact.isNotEmpty()&&titleCompact.contains(subjectCompact)
+   val allHit=subject.isNotEmpty()&&subject.all{wholeWord(title,it)}
+   if(!nameHit&&!allHit)continue
    var sc=0;for(w in words)if(wholeWord(title,w))sc+=3
-   if(words.isNotEmpty()&&words.all{wholeWord(title,it)})sc+=5
-   if(sc>0)scored.add(sc to url)}
+   if(nameHit)sc+=10;if(allHit)sc+=5
+   val src=(o.optString("source")+" "+o.optString("url")).lowercase()
+   if(listOf("wikipedia","wikimedia","youtube","spotify","apple","official","universal","sony").any{src.contains(it)})sc+=4
+   val wpx=o.optInt("width",0);if(wpx in 1..399)continue;if(wpx>=800)sc+=3
+   scored.add(sc to url)}
   scored.sortedByDescending{it.first}.map{it.second}.distinct().take(3)
  }catch(e:Exception){emptyList()}}}
 suspend fun openverseImages(q:String):List<String>{return withContext(Dispatchers.IO){
@@ -418,16 +430,18 @@ suspend fun openverseImages(q:String):List<String>{return withContext(Dispatcher
   val words=q.lowercase().split(Regex("[^a-z0-9]+")).filter{it.length>2}
   val out=mutableListOf<String>()
   for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
-   val title=o.optString("title");if(words.isNotEmpty()&&words.none{wholeWord(title,it)})continue
-   val u=o.optString("thumbnail").ifBlank{o.optString("url")}
+   val title=o.optString("title");if(words.isNotEmpty()&&!words.all{wholeWord(title,it)})continue
+   val u=o.optString("url").ifBlank{o.optString("thumbnail")}
    if(u.startsWith("http"))out.add(u);if(out.size>=3)break}
   out}catch(e:Exception){emptyList()}}}
 suspend fun fetchPictures(qIn:String,tavilyKey:String,incognito:Boolean):List<String>{
  val q=cleanSearchQuery(qIn)
- if(!incognito){val tv=tavilyImages(q,tavilyKey);if(tv.isNotEmpty())return tv}
  val ddg=ddgImages(q);if(ddg.size>=3)return ddg
  val ov=openverseImages(q)
- return (ddg+ov).distinct().take(3)}
+ val checked=(ddg+ov).distinct()
+ if(checked.size>=3||incognito)return checked.take(3)
+ val tv=tavilyImages(q,tavilyKey)
+ return (checked+tv).distinct().take(3)}
 fun cleanupTempPics(ctx:Context){
  try{val root=java.io.File(ctx.cacheDir,"zenni_pics");if(!root.exists())return
   val cutoff=System.currentTimeMillis()-24L*60*60*1000
@@ -442,13 +456,13 @@ suspend fun cachePictures(ctx:Context,chatId:Int,urls:List<String>):List<String>
  for((i,u) in urls.withIndex()){
   try{val c=URL(u).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000
    c.setRequestProperty("User-Agent","Mozilla/5.0")
-   val bytes=c.inputStream.use{it.readBytes()};if(bytes.size>2500000)continue
+   val bytes=c.inputStream.use{it.readBytes()};if(bytes.size>4500000)continue
    val bmp=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:continue
    if(bmp.width<80||bmp.height<80)continue
-   val scale=minOf(1f,900f/maxOf(bmp.width,bmp.height))
+   val scale=minOf(1f,1600f/maxOf(bmp.width,bmp.height))
    val small=if(scale<1f)android.graphics.Bitmap.createScaledBitmap(bmp,(bmp.width*scale).toInt(),(bmp.height*scale).toInt(),true) else bmp
    val f=java.io.File(dir,"pic_"+System.currentTimeMillis()+"_"+i+".jpg")
-   java.io.FileOutputStream(f).use{small.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it)}
+   java.io.FileOutputStream(f).use{small.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,it)}
    out.add(f.absolutePath+"|"+expiry)
   }catch(e:Exception){}}
  out}}
@@ -492,7 +506,7 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
    val title=o.optString("title");val sn=stripHtml(o.optString("snippet"))
    val (sc,why)=scoreParts(title,sn,"Wikipedia")
    results.add(OwnResult(title,"https://en.wikipedia.org/wiki/"+title.replace(" ","_"),sn,"Wikipedia",sc))}
-  val img=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch="+enc+"&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=600&format=json")
+  val img=fetchUrl("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch="+enc+"&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=1000&format=json")
   val pages=org.json.JSONObject(img).optJSONObject("query")?.optJSONObject("pages")
   if(pages!=null){val keys=pages.keys();while(keys.hasNext()){val p=pages.optJSONObject(keys.next())
    val th=p?.optJSONObject("thumbnail")?.optString("source")?:"";if(th.isNotBlank())images.add(th)}}
@@ -536,12 +550,26 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
   // sentence-level summary brain
   val junk=listOf("playlist","views","streaming","subscribe","http","www.","click","sign up","log in","cookie","advertisement")
   val factWords=listOf("is a","is an","known for","well-known","since","signed","first","born","singer","artist","actor","actress","rapper","released","debut","member","from","pronounced","active")
+  fun clusterOf(r:OwnResult):String{val h=(r.title+" "+r.snip).lowercase()
+   return when{
+    listOf("singer","song","album","music","utaite","vocal","charting","single").any{h.contains(it)}->"music"
+    listOf("football","club","league","stadium","association football").any{h.contains(it)}->"football"
+    listOf("actor","actress","film","movie").any{h.contains(it)}->"film"
+    listOf("recipe","ingredients","cook","minutes").any{h.contains(it)}->"food"
+    else->"other"}}
+  val clusterScores=ranked.groupBy{clusterOf(it)}.mapValues{e->e.value.sumOf{it.score}}
+  val winCluster=clusterScores.filter{it.key!="other"}.maxByOrNull{it.value}?.key
+  val displayRanked=if(winCluster!=null&&clusterScores.size>1)ranked.filter{clusterOf(it)==winCluster||clusterOf(it)=="other"} else ranked
+  if(winCluster!=null&&clusterScores.size>1)steps.add("Same name, different people|Results split into groups: "+clusterScores.entries.joinToString(", "){it.key+" "+it.value+" points"}+". I kept only the winning group ("+winCluster+") so two different "+resolved+"s never mix in one summary.")
   val sentences=mutableListOf<Pair<Int,String>>()
-  for(r in ranked){
+  for(r in displayRanked){
    val clean=r.snip.replace(Regex("https?://\\S+"),"").replace(Regex("\\s+")," ").trim()
    for(rawSent in clean.split(Regex("(?<=[.!?])\\s+"))){
     val sent=rawSent.trim().trim('•','-',' ')
     if(sent.length !in 35..280)continue
+    if(sent.first().isLowerCase())continue
+    if(sent.contains("[")||sent.any{it in "əɪŋˈːɑɔɛʃʒ"})continue
+    if(sent.endsWith("..."))continue
     val low=sent.lowercase()
     if(junk.any{low.contains(it)})continue
     val letters=sent.filter{it.isLetter()}
@@ -562,13 +590,25 @@ suspend fun ownSearch(qIn:String):SearchReport{return withContext(Dispatchers.IO
    if(!overlap)picked.add(sent)
    if(picked.size>=4)break}
   steps.add("Summarising|I broke every result into sentences, threw out playlist junk, links and non-English lines, scored the fact sentences, removed repeats, and kept "+picked.size+" for my own summary.")
-  if(picked.isNotEmpty()){
-   out.append("IN SHORT\n").append(picked[0]).append("\n")
-   if(picked.size>1){out.append("\nKEY POINTS\n")
-    for(p in picked.drop(1))out.append("• ").append(p).append("\n")}}
+  fun polish(tIn:String):String{
+   var t=tIn.replace(Regex("\([^)]*\)")," ")
+    .replace(Regex("\s+")," ").replace(" ,",",").replace(" .",".")
+    .replace("Youtube","YouTube").replace("well-known","well known")
+    .trim().trim(',',';')
+   t=t.replaceFirstChar{it.uppercase()}
+   if(t.isNotEmpty()&&t.last() !in ".!?")t+="."
+   return t}
+  val polished=picked.map{polish(it)}.filter{it.length>=30}.distinct()
+  val definition=polished.firstOrNull{val l=it.lowercase();l.contains(" is a ")||l.contains(" is an ")}?:polished.firstOrNull()
+  val rest=polished.filter{it!=definition}.sortedBy{p->
+   Regex("\\b(19|20)\\d{2}\\b").find(p)?.value?.toIntOrNull()?:9999}
+  if(definition!=null){
+   out.append("IN SHORT\n").append(definition).append("\n")
+   if(rest.isNotEmpty()){out.append("\nKEY POINTS\n")
+    for(p in rest)out.append("• ").append(p).append("\n")}}
   else out.append("The results confirmed the name, Administrator, but gave me no clean English facts to summarise. Check my thinking for the scoreboard.\n")
   out.append("\nWHERE IT CAME FROM\n")
-  for(r in ranked.take(3))out.append("• ").append(r.source).append(": ").append(r.title.take(80)).append("\n")
+  for(r in displayRanked.take(3))out.append("• ").append(r.source).append(": ").append(r.title.take(80)).append("\n")
  }
  val evidence=ranked.joinToString("\n\n"){r->"["+r.score+" points | "+r.source+"] "+r.title+"\n"+r.snip.take(400)+"\n"+r.url}
  SearchReport(out.toString().trim(),steps,evidence,(doorImgs+images).distinct().take(3))}}
@@ -1575,7 +1615,7 @@ class MainActivity:ComponentActivity(){
     val pdfAskQ=pdfInChat&&!pdfSave&&!pdfBring&&(sentPdfText.isNotBlank()||listOf("explain","summar","answer","what does","mean","question","about").any{lowT.contains(it)})
     val pdfPicked=if(pdfInChat)pickPdfSection(pdfText,t) else "" to ""
     val isCreate=!pdfAskQ&&(pdfAsk||listOf("code","write","make a","create","story","poem","translate","summarize","summarise","fix this","game").any{lowT.contains(it)})
-    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" ")
+    val isFact=pdfAskQ||deepSearch||listOf("who","when","where","latest","lastest","newest","news","price","today","born","search","look up","version","released","release","current","how much","how many","how to","recipe","cook","what is","whats","what's").any{lowT.contains(it)}||!t.contains(" ")
     val lastSubject=chat.msgs.filter{it.user}.map{it.text.lowercase().trim()}.lastOrNull{it.startsWith("who is ")||it.startsWith("what is ")}?.removePrefix("who is ")?.removePrefix("what is ")?.trim()?:""
     val contextQ=if(lastSubject.isNotBlank()&&(lowT in listOf("birth","born","age","debut")||lowT.contains("she ")||lowT.contains("her ")||lowT.contains("he ")||lowT.contains("his ")))lastSubject+" "+t else t
     val recalled=if(!incognito&&confirm==null&&!pdfInChat&&!pdfAsk&&!isCreate&&(needsDeep||Regex("\\d+\\s*\\(?[a-z]\\)?").containsMatchIn(lowT)||lowT.contains("remember")||lowT.contains("saved")))recallKnowledge(ctx,contextQ) else null
@@ -1780,14 +1820,18 @@ class MainActivity:ComponentActivity(){
              Text(d,color=muted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(start=14.dp,bottom=6.dp))}}
           Text("\u2713  Done",color=muted,fontSize=12.sp)}}
          Text(richText(m.text.substringBefore("\nPDFURI::")),color=fg,fontSize=textSize.sp,lineHeight=(textSize*1.45f).sp,modifier=Modifier.padding(top=6.dp))
-          if(m.webImages.isNotBlank()){Row(Modifier.fillMaxWidth().padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+          if(m.webImages.isNotBlank()){
+          var bigPic by remember(m.webImages){mutableStateOf<android.graphics.Bitmap?>(null)}
+          if(bigPic!=null){Image(bigPic!!.asImageBitmap(),contentDescription="Large image",modifier=Modifier.fillMaxWidth().height(340.dp).padding(top=10.dp).clip(RoundedCornerShape(16.dp)).clickable{bigPic=null},contentScale=ContentScale.Crop)
+           Text("Tap picture to close",color=muted,fontSize=11.sp,modifier=Modifier.padding(top=4.dp))}
+          Row(Modifier.fillMaxWidth().padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
            for(u in m.webImages.lines().filter{it.isNotBlank()}.take(3)){
             val bmp by produceState<android.graphics.Bitmap?>(null,u){value=withContext(Dispatchers.IO){try{
              val path=u.substringBefore("|");val exp=u.substringAfter("|","0").toLongOrNull()?:0L
              if(exp in 1..System.currentTimeMillis())null
              else if(path.startsWith("http")){val c=URL(path).openConnection() as HttpURLConnection;c.connectTimeout=12000;c.readTimeout=20000;c.setRequestProperty("User-Agent","Mozilla/5.0");BitmapFactory.decodeStream(c.inputStream)}
              else BitmapFactory.decodeFile(path)}catch(e:Exception){null}}}
-            if(bmp!=null)Image(bmp!!.asImageBitmap(),contentDescription="Online image",modifier=Modifier.weight(1f).height(104.dp).clip(RoundedCornerShape(14.dp)),contentScale=ContentScale.Crop)}}}
+            if(bmp!=null)Image(bmp!!.asImageBitmap(),contentDescription="Online image",modifier=Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(14.dp)).clickable{bigPic=bmp},contentScale=ContentScale.Crop)}}}
           Spacer(Modifier.height(6.dp))
          Row(verticalAlignment=Alignment.CenterVertically){
           LineIcon("copy",accent,Modifier.size(16.dp));Spacer(Modifier.width(5.dp))
