@@ -2900,7 +2900,7 @@ class ZenniOrbService:android.app.Service(){
   startRecognizer()}
  private fun startRecognizer(){
   if(!sessionActive)return
-  try{recognizer?.destroy()}catch(e:Exception){}
+  try{recognizer?.cancel()}catch(e:Exception){}
   if(!SpeechRecognizer.isRecognitionAvailable(this)){sessionActive=false;speakBack("I cannot hear on this phone yet, Administrator.");return}
   recognizer=SpeechRecognizer.createSpeechRecognizer(this)
   recognizer?.setRecognitionListener(object:RecognitionListener{
@@ -2910,7 +2910,11 @@ class ZenniOrbService:android.app.Service(){
    override fun onBufferReceived(b:ByteArray?){}
    override fun onEndOfSpeech(){orb.ampTarget=0.14f}
    override fun onError(e:Int){orb.ampTarget=0.12f
-    if(sessionActive)handler.postDelayed({startRecognizer()},350)}
+    if(!sessionActive)return
+    // 6=no speech,7=no match: quiet restart, slower. Others: tell Administrator once, stop loop
+    if(e==6||e==7)handler.postDelayed({startRecognizer()},1400)
+    else if(e==9){sessionActive=false;caption.text="Mic permission is off for me, Administrator."}
+    else handler.postDelayed({startRecognizer()},2500)}
    override fun onResults(r:Bundle?){if(!sessionActive)return
     val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
     if(t.isNotEmpty()){
@@ -2937,8 +2941,8 @@ class ZenniOrbService:android.app.Service(){
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
-   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,4000)
-   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,4000)}
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,6000)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,6000)}
   try{recognizer?.startListening(i)}catch(e:Exception){if(sessionActive)handler.postDelayed({startRecognizer()},600)}}
  private fun answer(t:String){
   val low=t.trim().lowercase().trimEnd('.','!')
