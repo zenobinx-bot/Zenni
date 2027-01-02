@@ -2898,13 +2898,20 @@ class ZenniOrbService:android.app.Service(){
  private fun listen(){endAfter=false;stage=4;orb.ampTarget=0.18f;sessionText="";sessionActive=true
   caption.text="Listening…"
   startRecognizer()}
+ private fun muteBeep(mute:Boolean){
+  try{val am=getSystemService(android.media.AudioManager::class.java)
+   am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+    if(mute)android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE,0)
+   am.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION,
+    if(mute)android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE,0)
+  }catch(e:Exception){}}
  private fun startRecognizer(){
   if(!sessionActive)return
   try{recognizer?.cancel()}catch(e:Exception){}
   if(!SpeechRecognizer.isRecognitionAvailable(this)){sessionActive=false;speakBack("I cannot hear on this phone yet, Administrator.");return}
   recognizer=SpeechRecognizer.createSpeechRecognizer(this)
   recognizer?.setRecognitionListener(object:RecognitionListener{
-   override fun onReadyForSpeech(p:Bundle?){}
+   override fun onReadyForSpeech(p:Bundle?){muteBeep(false)}
    override fun onBeginningOfSpeech(){}
    override fun onRmsChanged(rms:Float){orb.ampTarget=((rms+2f)/11f).coerceIn(0.12f,1f)}
    override fun onBufferReceived(b:ByteArray?){}
@@ -2944,7 +2951,9 @@ class ZenniOrbService:android.app.Service(){
    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,1500)
    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,1500)}
-  try{recognizer?.startListening(i)}catch(e:Exception){if(sessionActive)handler.postDelayed({startRecognizer()},600)}}
+  muteBeep(true)
+  try{recognizer?.startListening(i)}catch(e:Exception){muteBeep(false);if(sessionActive)handler.postDelayed({startRecognizer()},600)}
+  handler.postDelayed({muteBeep(false)},900)}
  private fun answer(t:String){
   val low=t.trim().lowercase().trimEnd('.','!')
   fun done(words:String="Done."){operateMode=true;confirmResume(words)}
