@@ -1549,8 +1549,14 @@ class MainActivity:ComponentActivity(){
  override fun onPause(){ZenniState.foreground=false;ZenniState.pausedAt=System.currentTimeMillis();getSharedPreferences("zenni",Context.MODE_PRIVATE).edit().putLong("lastExit",ZenniState.pausedAt).apply();super.onPause()}
  override fun onCreate(b:Bundle?){super.onCreate(b)
   if(Build.VERSION.SDK_INT>=33)try{requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),7)}catch(e:Exception){}
-  scheduleGreetings(this)
-  setContent{App()}}
+  try{scheduleGreetings(this)}catch(e:Exception){}
+  // draw something first so splash never hangs, then load app
+  val tv=android.widget.TextView(this);tv.text="Zenni is waking, Administrator…"
+  tv.setTextColor(android.graphics.Color.WHITE);tv.textSize=18f
+  tv.gravity=android.view.Gravity.CENTER
+  tv.setBackgroundColor(android.graphics.Color.rgb(24,12,48))
+  setContentView(tv)
+  tv.postDelayed({try{setContent{App()}}catch(e:Exception){tv.text="Zenni hit a wall: "+e.message}},350)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
