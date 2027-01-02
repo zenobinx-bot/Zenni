@@ -1614,7 +1614,7 @@ class MainActivity:ComponentActivity(){
    Toast.makeText(ctx,if(ok)"SD warehouse ready, Administrator. Folders made: library, knowledge, tests, code, cache." else "Folder granted, but I could not make my folders inside it.",Toast.LENGTH_LONG).show()}}
  val chat=chats.firstOrNull{it.id==currentId}?:chats.first()
  var listening by remember{mutableStateOf(false)}
- val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))SpeechRecognizer.createSpeechRecognizer(ctx) else null}catch(e:Exception){null}}
+ val recognizer=remember{try{if(SpeechRecognizer.isRecognitionAvailable(ctx))zenniRecognizer(ctx) else null}catch(e:Exception){null}}
  DisposableEffect(Unit){onDispose{try{recognizer?.destroy()}catch(e:Exception){}}}
  val sendRef=remember{mutableStateOf<((String)->Unit)?>(null)}
  fun toggleMic(){
@@ -2704,6 +2704,20 @@ class ZenniOrbView(ctx:Context):android.view.View(ctx){
   c.restore()
  }
 }
+
+fun zenniRecognizer(ctx:Context):SpeechRecognizer{
+ // Ask Google's ear directly. If Zenni is default assistant, the default
+ // recognizer is Zenni's own stub, which hears nothing.
+ val candidates=listOf(
+  android.content.ComponentName("com.google.android.googlequicksearchbox",
+   "com.google.android.voicesearch.serviceapi.GoogleRecognitionService"),
+  android.content.ComponentName("com.google.android.tts",
+   "com.google.android.tts.service.GoogleTTSRecognitionService"))
+ for(c in candidates){
+  try{ctx.packageManager.getServiceInfo(c,0)
+   return SpeechRecognizer.createSpeechRecognizer(ctx,c)}catch(e:Exception){}}
+ return zenniRecognizer(ctx)}
+
 class ZenniOrbService:android.app.Service(){
  private lateinit var wm:android.view.WindowManager
  private lateinit var orb:ZenniOrbView
@@ -2909,7 +2923,7 @@ class ZenniOrbService:android.app.Service(){
   if(!sessionActive)return
   try{recognizer?.cancel()}catch(e:Exception){}
   if(!SpeechRecognizer.isRecognitionAvailable(this)){sessionActive=false;speakBack("I cannot hear on this phone yet, Administrator.");return}
-  recognizer=SpeechRecognizer.createSpeechRecognizer(this)
+  recognizer=zenniRecognizer(this)
   recognizer?.setRecognitionListener(object:RecognitionListener{
    override fun onReadyForSpeech(p:Bundle?){muteBeep(false)}
    override fun onBeginningOfSpeech(){}
@@ -2919,9 +2933,9 @@ class ZenniOrbService:android.app.Service(){
    override fun onError(e:Int){orb.ampTarget=0.12f
     if(!sessionActive)return
     // 6=no speech,7=no match: quiet restart, slower. Others: tell Administrator once, stop loop
-    if(e==6||e==7)handler.postDelayed({startRecognizer()},500)
-    else if(e==9){sessionActive=false;caption.text="Mic permission is off for me, Administrator."}
-    else handler.postDelayed({startRecognizer()},2500)}
+    caption.text="Ear error "+e+", Administrator."
+    if(e==6||e==7)handler.postDelayed({if(sessionActive)caption.text="Listening…";startRecognizer()},1600)
+    else{sessionActive=false}}
    override fun onResults(r:Bundle?){if(!sessionActive)return
     val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
     if(t.isNotEmpty()){
