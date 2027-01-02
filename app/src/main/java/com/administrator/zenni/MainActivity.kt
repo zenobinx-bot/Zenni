@@ -2716,12 +2716,12 @@ class ZenniOrbService:android.app.Service(){
  private var holding=false;private var holdStart=0L;private var lastFrame=0L;private var arrive:((()->Unit)?)=null
  private var recognizer:SpeechRecognizer?=null;private var sessionText="";private var sessionActive=false;private var imeBottom=0;private var lastImeCheck=0L
  private var pendingRun:Runnable?=null
- private var typingMode=false;private var stopSwallow=false;private var operateMode=false
+ private var typingMode=false;private var endAfter=false;private var stopSwallow=false;private var operateMode=false
  private fun opCmd(cmd:String,extra:(Intent)->Unit={}){
   try{sendBroadcast(Intent("com.administrator.zenni.CMD").setPackage(packageName)
    .putExtra("cmd",cmd).also(extra))}catch(e:Exception){}}
  private fun confirmResume(words:String="Done."){
-  caption.text=words;speakBack(words,true)}
+  caption.text=words;speakBack(words,!endAfter)}
  private var panel:android.widget.ScrollView?=null;private var panelText:android.widget.TextView?=null
  private var panelImgs:android.widget.GridLayout?=null;private var edgeView:EdgePulseView?=null
  private fun spotDir():java.io.File{val d=java.io.File(cacheDir,"zenni_spot");if(!d.exists())d.mkdirs()
@@ -2776,7 +2776,7 @@ class ZenniOrbService:android.app.Service(){
    handler.postDelayed({try{wm.removeView(ev)}catch(e:Exception){};if(edgeView===ev)edgeView=null},2400)
   }catch(e:Exception){}}
  private fun cancelPending(){pendingRun?.let{handler.removeCallbacks(it)};pendingRun=null}
- private fun schedulePending(delay:Long,full:String){cancelPending();val r=Runnable{pendingRun=null;if(sessionActive){sessionActive=false;try{recognizer?.cancel()}catch(e:Exception){};caption.text=if(full.isEmpty())"Bye, Administrator." else "On it.";if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)}};pendingRun=r;handler.postDelayed(r,delay)}
+ private fun schedulePending(delay:Long,full:String){cancelPending();val r=Runnable{pendingRun=null;if(sessionActive){sessionActive=false;sessionText="";try{recognizer?.cancel()}catch(e:Exception){};caption.text=if(full.isEmpty())"Bye, Administrator." else "On it.";if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)}};pendingRun=r;handler.postDelayed(r,delay)}
  private fun dp(v:Float)=(v*resources.displayMetrics.density)
  override fun onBind(i:Intent?)=null
  override fun onStartCommand(i:Intent?,f:Int,id:Int):Int{
@@ -2895,7 +2895,7 @@ class ZenniOrbService:android.app.Service(){
    },650)}
   setTarget(sw/2-big/2,sh/2-big/2,big,big,1f){glide()}
   handler.postDelayed({glide()},1600)}
- private fun listen(){stage=4;orb.ampTarget=0.18f;sessionText="";sessionActive=true
+ private fun listen(){endAfter=false;stage=4;orb.ampTarget=0.18f;sessionText="";sessionActive=true
   caption.text="Listening…"
   startRecognizer()}
  private fun startRecognizer(){
@@ -2912,7 +2912,7 @@ class ZenniOrbService:android.app.Service(){
    override fun onError(e:Int){orb.ampTarget=0.12f
     if(!sessionActive)return
     // 6=no speech,7=no match: quiet restart, slower. Others: tell Administrator once, stop loop
-    if(e==6||e==7)handler.postDelayed({startRecognizer()},1400)
+    if(e==6||e==7)handler.postDelayed({startRecognizer()},500)
     else if(e==9){sessionActive=false;caption.text="Mic permission is off for me, Administrator."}
     else handler.postDelayed({startRecognizer()},2500)}
    override fun onResults(r:Bundle?){if(!sessionActive)return
@@ -2924,15 +2924,16 @@ class ZenniOrbService:android.app.Service(){
      if(hit!=null){
       val before=t.lowercase().replace("'","").substringBefore(hit.trim()).trim()
       val full=(sessionText+" "+before).trim()
-      sessionText=full
+      sessionText=""
+      cancelPending();sessionActive=false;endAfter=true
+      try{recognizer?.cancel()}catch(e:Exception){}
       caption.text="…"
-      schedulePending(2000,full)
-      handler.postDelayed({startRecognizer()},250);return}
+      if(full.isEmpty())speakBack("Bye, Administrator.") else answer(full)
+      return}
      cancelPending()
      sessionText=(sessionText+" "+t).trim()
      caption.text="Listening…"
-     if(Regex("(?i)^(open|launch|start) [a-z0-9]+( [a-z0-9]+)?$").matches(sessionText.trim()))
-      schedulePending(2330,sessionText.trim())}
+     schedulePending(2330,sessionText.trim())}
     if(sessionActive)handler.postDelayed({startRecognizer()},250)}
    override fun onPartialResults(r:Bundle?){val t=r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
     if(t.isNotBlank()){if(pendingRun!=null)cancelPending();if(typingMode&&Regex("(?i)\\bstop\\b").containsMatchIn(t)){typingMode=false;stopSwallow=true}}}
@@ -2941,8 +2942,8 @@ class ZenniOrbService:android.app.Service(){
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
-   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,6000)
-   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,6000)}
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,1500)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,1500)}
   try{recognizer?.startListening(i)}catch(e:Exception){if(sessionActive)handler.postDelayed({startRecognizer()},600)}}
  private fun answer(t:String){
   val low=t.trim().lowercase().trimEnd('.','!')
@@ -3000,7 +3001,7 @@ class ZenniOrbService:android.app.Service(){
    val actionWords=listOf("Done.","On it.","Opening it now.","Got it.","Right away.","There you go.")
    if(!searched&&Regex("(?i)^(open|launch|start|close|exit|turn|set|play|pause|stop|call|message|send)\\b").containsMatchIn(t.trim())&&finalOut.length<160)
     finalOut=actionWords.random()
-   handler.post{if(searched)showResults(finalOut,imgUrls);speakBack(finalOut,Regex("(?i)^(open|launch|start)\\b").containsMatchIn(t.trim()))}}.start()}
+   handler.post{if(searched)showResults(finalOut,imgUrls);speakBack(finalOut,!endAfter)}}.start()}
  private fun speakBack(text:String,resume:Boolean=false){orb.ampTarget=0.5f
   ZenniVoice.init(this)
   val words=text.split(" ");var shown=0
